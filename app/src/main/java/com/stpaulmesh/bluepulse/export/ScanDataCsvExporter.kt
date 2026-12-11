@@ -30,18 +30,25 @@ class ScanDataCsvExporter(private val context: Context) {
             val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
             FileWriter(file).use { writer ->
-                writer.append("MAC_Address,Name,RSSI_dBm,Est_Distance_m,Tx_Power,Tracker_Type,Trusted,Times_Seen,Last_Seen,Raw_Advertisement_Hex\n")
+                writer.append("MAC_Address,Name,Custom_Name,Radio,Maker,RSSI_dBm,Est_Distance_m,Tx_Power,Adv_Interval_ms,Beacon,Tracker_Type,Favorite,Trusted,Times_Seen,First_Seen,Last_Seen,Raw_Advertisement_Hex\n")
                 devices.forEach { d ->
                     writer.append(
                         listOf(
                             d.address,
                             d.name.orEmpty(),
+                            d.nickname.orEmpty(),
+                            d.kind.label,
+                            d.companyName.orEmpty(),
                             d.rssi.toString(),
                             d.estimatedDistanceMeters.toString(),
                             d.txPower?.toString().orEmpty(),
+                            d.advIntervalMs?.toString().orEmpty(),
+                            d.beacon?.let { b -> b.kind + " " + b.summary().joinToString("; ") { (k, v) -> "$k=$v" } }.orEmpty(),
                             d.trackerType.label,
+                            d.isFavorite.toString(),
                             d.isTrusted.toString(),
                             d.seenCount.toString(),
+                            timeFmt.format(Date(d.firstSeenMs)),
                             timeFmt.format(Date(d.lastSeenMs)),
                             d.rawHex
                         ).joinToString(",") { csvField(it) }

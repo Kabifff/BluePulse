@@ -11,15 +11,20 @@ package com.stpaulmesh.bluepulse.ui
 
 import android.annotation.SuppressLint
 import android.app.Application
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGattCharacteristic
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stpaulmesh.bluepulse.BluePulseApp
+import com.stpaulmesh.bluepulse.advertiser.BeaconConfig
 import com.stpaulmesh.bluepulse.advertiser.VirtualPeripheralSimulator
 import com.stpaulmesh.bluepulse.audio.SignalAudioRadarGenerator
 import com.stpaulmesh.bluepulse.data.DeviceRecord
+import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
+import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.data.ScanManager
+import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
@@ -31,10 +36,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import java.io.File
-import java.util.UUID
 
 data class UiState(
     val isScanning: Boolean = false,
+    val classicScanning: Boolean = false,
     val devices: List<DeviceRecord> = emptyList(),
     val interferenceReport: InterferenceReport? = null,
     val followerAlerts: List<TrackerAlert> = emptyList(),
@@ -54,10 +59,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
     val dynamicColor: StateFlow<Boolean> = settings.dynamicColor
+    val alertFavorites: StateFlow<Boolean> = settings.alertFavorites
+    val alertNewDevices: StateFlow<Boolean> = settings.alertNewDevices
+    val favorites: StateFlow<Map<String, Favorite>> = settings.favorites
+    val trackerHistory: StateFlow<List<TrackerHistoryEntry>> = ScanManager.trackerHistory.history
 
     val uiState: StateFlow<UiState> = combine(ScanManager.state, settings.autoReconnect) { s, reconnect ->
         UiState(
             isScanning = s.isScanning,
+            classicScanning = s.classicScanning,
             devices = s.devices,
             interferenceReport = s.report,
             followerAlerts = s.followerAlerts,
@@ -73,13 +83,43 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun startScanning() = BleBackgroundService.start(app)
     fun stopScanning() = BleBackgroundService.stop(app)
     fun clearDevices() = ScanManager.clear()
+    fun startClassicScan(): Boolean = ScanManager.startClassicDiscovery()
     fun toggleAutoReconnect(enabled: Boolean) = settings.setAutoReconnect(enabled)
     fun setTrusted(address: String, trusted: Boolean) = ScanManager.setTrusted(address, trusted)
     fun exportCsv(): File? = exporter.exportToCsv(uiState.value.devices)
+    fun rssiHistory(address: String): List<RssiPoint> = ScanManager.rssiHistory(address)
+
+    // Favorites
+    fun setFavorite(address: String, favorite: Boolean) = ScanManager.setFavorite(address, favorite)
+    fun rename(address: String, nickname: String?) {
+        if (nickname.isNullOrBlank() && settings.favorite(address) == null) return
+        ScanManager.rename(address, nickname)
+    }
+
+    // Trackers
+    fun clearTrackerHistory() = ScanManager.trackerHistory.clear()
+
+    // Pairing
+    @SuppressLint("MissingPermission")
+    fun bondState(address: String): Int =
+        runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address)?.bondState }.getOrNull() ?: BluetoothDevice.BOND_NONE
+
+    @SuppressLint("MissingPermission")
+    fun pair(address: String): Boolean =
+        runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address)?.createBond() == true }.getOrDefault(false)
+
+    @SuppressLint("MissingPermission")
+    fun pairedDevices(): List<PairedDevice> = runCatching {
+        ScanManager.bluetoothAdapter?.bondedDevices.orEmpty().map {
+            PairedDevice(it.name ?: "Unnamed device", it.address, deviceTypeLabel(it.type))
+        }.sortedBy { it.name.lowercase() }
+    }.getOrDefault(emptyList())
 
     // Settings
     fun setThemeMode(mode: ThemeMode) = settings.setThemeMode(mode)
     fun setDynamicColor(enabled: Boolean) = settings.setDynamicColor(enabled)
+    fun setAlertFavorites(enabled: Boolean) = settings.setAlertFavorites(enabled)
+    fun setAlertNewDevices(enabled: Boolean) = settings.setAlertNewDevices(enabled)
 
     // GATT
     fun connectGatt(address: String) {
@@ -89,8 +129,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun disconnectGatt() = gatt.disconnect()
     fun readCharacteristic(c: BluetoothGattCharacteristic) = gatt.read(c)
     fun writeCharacteristic(c: BluetoothGattCharacteristic, value: ByteArray) = gatt.write(c, value)
+    fun setNotify(c: BluetoothGattCharacteristic, enable: Boolean) = gatt.setNotify(c, enable)
 
-    // Audio radar
+    // Audio finder
     fun playTone(rssi: Int) = audio.startPitchToneForRssi(rssi)
     fun stopTone() = audio.stopTone()
 
@@ -99,20 +140,19 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun phoneBluetoothName(): String =
         runCatching { ScanManager.bluetoothAdapter?.name }.getOrNull() ?: "this phone"
 
-    fun startBeacon(uuidText: String) {
-        val uuid = runCatching { UUID.fromString(uuidText.trim()) }.getOrNull()
-        if (uuid == null) {
-            _beaconStatus.value = BeaconStatus(false, "That isn't a valid UUID (format: 8-4-4-4-12 hex digits).")
-            return
-        }
-        beacon.startAdvertisingBeacon(uuid, phoneBluetoothName()) { ok, message ->
+    fun startBeacon(config: BeaconConfig) {
+        beacon.start(config, phoneBluetoothName()) { ok, message ->
             _beaconStatus.value = BeaconStatus(ok, message)
         }
     }
 
+    fun beaconError(message: String) {
+        _beaconStatus.value = BeaconStatus(false, message)
+    }
+
     fun stopBeacon() {
         beacon.stopAdvertising()
-        _beaconStatus.value = BeaconStatus(false, "Beacon stopped.")
+        _beaconStatus.value = BeaconStatus(false, "Stopped.")
     }
 
     override fun onCleared() {

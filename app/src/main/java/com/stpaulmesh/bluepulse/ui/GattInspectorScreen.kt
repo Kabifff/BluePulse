@@ -12,6 +12,7 @@ package com.stpaulmesh.bluepulse.ui
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattService
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,13 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,7 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.data.GattConnectionState
+import com.stpaulmesh.bluepulse.data.GattLogEntry
+import com.stpaulmesh.bluepulse.data.UartProfile
+import com.stpaulmesh.bluepulse.decoder.GattValueDecoder
+import com.stpaulmesh.bluepulse.decoder.ValueFormat
 import com.stpaulmesh.bluepulse.decoder.hexToBytesOrNull
+import com.stpaulmesh.bluepulse.domain.AssignedNumbers
+import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
 import com.stpaulmesh.bluepulse.ui.theme.MonoStyle
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,14 +70,23 @@ fun GattInspectorScreen(
     deviceName: String?,
     connectionState: GattConnectionState,
     services: List<BluetoothGattService>,
-    values: Map<String, String>,
+    values: Map<String, ByteArray>,
+    notifying: Set<String>,
+    summary: List<Pair<String, String>>,
+    mtu: Int,
+    log: List<GattLogEntry>,
+    uartProfile: UartProfile?,
     message: String?,
     onBackClick: () -> Unit,
     onReconnect: () -> Unit,
+    onOpenUart: () -> Unit,
     onReadCharacteristic: (BluetoothGattCharacteristic) -> Unit,
-    onWriteCharacteristic: (BluetoothGattCharacteristic, ByteArray) -> Unit
+    onWriteCharacteristic: (BluetoothGattCharacteristic, ByteArray) -> Unit,
+    onNotify: (BluetoothGattCharacteristic, Boolean) -> Unit
 ) {
     var writeTarget by remember { mutableStateOf<BluetoothGattCharacteristic?>(null) }
+    var format by remember { mutableStateOf(ValueFormat.AUTO) }
+    var showLog by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -81,44 +100,89 @@ fun GattInspectorScreen(
             )
         }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .padding(padding)
-                .padding(16.dp)
-                .fillMaxSize()
+                .fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Link: ${connectionState.label}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                if (connectionState == GattConnectionState.FAILED || connectionState == GattConnectionState.DISCONNECTED) {
-                    OutlinedButton(onClick = onReconnect) { Text("Connect") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Link: ${connectionState.label}${if (connectionState == GattConnectionState.READY) " • MTU $mtu" else ""}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (connectionState == GattConnectionState.FAILED || connectionState == GattConnectionState.DISCONNECTED) {
+                        OutlinedButton(onClick = onReconnect) { Text("Connect") }
+                    }
+                }
+                if (connectionState == GattConnectionState.CONNECTING ||
+                    connectionState == GattConnectionState.CONNECTED ||
+                    connectionState == GattConnectionState.RECONNECTING
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                }
+                message?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
                 }
             }
-            if (connectionState == GattConnectionState.CONNECTING ||
-                connectionState == GattConnectionState.CONNECTED ||
-                connectionState == GattConnectionState.RECONNECTING
-            ) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+
+            if (summary.isNotEmpty()) {
+                item {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("Device summary", style = MaterialTheme.typography.titleSmall)
+                            summary.forEach { (k, v) ->
+                                val low = k == "Battery" && (v.removeSuffix("%").toIntOrNull() ?: 100) <= 20
+                                Text("$k: $v${if (low) "  ⚠ low battery" else ""}", color = if (low) LevelHigh else MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                        }
+                    }
+                }
             }
-            message?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+
+            uartProfile?.let { p ->
+                item {
+                    Button(onClick = onOpenUart, modifier = Modifier.fillMaxWidth()) { Text("Open serial terminal (${p.name})") }
+                }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Discovered GATT Services (${services.size})",
-                style = MaterialTheme.typography.titleMedium
-            )
+            item {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show values as:", style = MaterialTheme.typography.bodySmall)
+                    ValueFormat.entries.forEach { f ->
+                        FilterChip(selected = format == f, onClick = { format = f }, label = { Text(f.label) })
+                    }
+                }
+            }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            item {
+                Text(
+                    text = "Discovered GATT Services (${services.size})",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
 
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(services, key = { "${it.uuid}-${it.instanceId}" }) { service ->
-                    GattServiceCard(
-                        service = service,
-                        values = values,
-                        onReadCharacteristic = onReadCharacteristic,
-                        onWriteClick = { writeTarget = it }
-                    )
+            items(services, key = { "${it.uuid}-${it.instanceId}" }) { service ->
+                GattServiceCard(
+                    service = service,
+                    values = values,
+                    notifying = notifying,
+                    format = format,
+                    onReadCharacteristic = onReadCharacteristic,
+                    onWriteClick = { writeTarget = it },
+                    onNotify = onNotify
+                )
+            }
+
+            item {
+                TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide event log" else "Show event log (${log.size})") }
+            }
+            if (showLog) {
+                items(log.reversed()) { e ->
+                    Text("${e.time}  ${e.text}", style = MonoStyle)
                 }
             }
         }
@@ -139,25 +203,26 @@ fun GattInspectorScreen(
 @Composable
 fun GattServiceCard(
     service: BluetoothGattService,
-    values: Map<String, String>,
+    values: Map<String, ByteArray>,
+    notifying: Set<String>,
+    format: ValueFormat,
     onReadCharacteristic: (BluetoothGattCharacteristic) -> Unit,
-    onWriteClick: (BluetoothGattCharacteristic) -> Unit
+    onWriteClick: (BluetoothGattCharacteristic) -> Unit,
+    onNotify: (BluetoothGattCharacteristic, Boolean) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val serviceName = AssignedNumbers.service(service.uuid.toString())
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
             .clickable { expanded = !expanded }
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            Text(text = serviceName ?: "Unknown service", style = MaterialTheme.typography.bodyLarge)
+            Text(service.uuid.toString().uppercase(), style = MaterialTheme.typography.bodySmall)
             Text(
-                text = "Service: ${service.uuid}",
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Text(
-                text = (if (service.type == BluetoothGattService.SERVICE_TYPE_PRIMARY) "Primary Service" else "Secondary Service") +
+                text = (if (service.type == BluetoothGattService.SERVICE_TYPE_PRIMARY) "Primary" else "Secondary") +
                     " • ${service.characteristics.size} characteristic(s) • tap to ${if (expanded) "collapse" else "expand"}",
                 style = MaterialTheme.typography.bodySmall
             )
@@ -165,33 +230,34 @@ fun GattServiceCard(
             if (expanded) {
                 Spacer(modifier = Modifier.height(8.dp))
                 HorizontalDivider()
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Characteristics:",
-                    style = MaterialTheme.typography.titleSmall
-                )
-
                 service.characteristics.forEach { characteristic ->
                     val props = characteristic.properties
+                    val key = "${service.uuid}/${characteristic.uuid}"
                     val canRead = props and BluetoothGattCharacteristic.PROPERTY_READ != 0
                     val canWrite = props and (BluetoothGattCharacteristic.PROPERTY_WRITE or
                         BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp)
-                    ) {
+                    val canNotify = props and (BluetoothGattCharacteristic.PROPERTY_NOTIFY or
+                        BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0
+                    val isOn = key in notifying
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         Text(
-                            text = "UUID: ${characteristic.uuid}",
-                            style = MaterialTheme.typography.bodyMedium
+                            AssignedNumbers.characteristic(characteristic.uuid.toString()) ?: "Characteristic",
+                            style = MaterialTheme.typography.titleSmall
                         )
-                        Text(
-                            text = "Properties: ${getPropertiesString(props)}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        values["${service.uuid}/${characteristic.uuid}"]?.let { v ->
-                            SelectionContainer { Text("Value: $v", style = MonoStyle) }
+                        Text(characteristic.uuid.toString().uppercase(), style = MaterialTheme.typography.bodySmall)
+                        Text("Properties: ${getPropertiesString(props)}", style = MaterialTheme.typography.bodySmall)
+                        if (characteristic.descriptors.isNotEmpty()) {
+                            Text(
+                                "Descriptors: " + characteristic.descriptors.joinToString(", ") {
+                                    AssignedNumbers.descriptor(it.uuid.toString()) ?: GattValueDecoder.shortId(it.uuid.toString())
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        values[key]?.let { v ->
+                            SelectionContainer {
+                                Text("Value: ${GattValueDecoder.format(characteristic.uuid.toString(), v, format)}", style = MonoStyle)
+                            }
                         }
                         Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                             if (canRead) {
@@ -203,6 +269,12 @@ fun GattServiceCard(
                                 Spacer(Modifier.width(8.dp))
                                 OutlinedButton(onClick = { onWriteClick(characteristic) }, modifier = Modifier.height(36.dp)) {
                                     Text("Write", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (canNotify) {
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(onClick = { onNotify(characteristic, !isOn) }, modifier = Modifier.height(36.dp)) {
+                                    Text(if (isOn) "Stop notify" else "Notify", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
@@ -228,7 +300,10 @@ private fun WriteDialog(
         title = { Text("Write to characteristic") },
         text = {
             Column {
-                Text(characteristic.uuid.toString(), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    AssignedNumbers.characteristic(characteristic.uuid.toString()) ?: characteristic.uuid.toString(),
+                    style = MaterialTheme.typography.bodySmall
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = text,

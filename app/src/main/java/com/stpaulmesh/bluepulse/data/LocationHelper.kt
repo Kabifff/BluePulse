@@ -1,0 +1,45 @@
+/*
+ * Blue Pulse - 2.4 GHz Spectrum & BLE Diagnostic Tool
+ * Copyright (C) 2026 Christopher Ferguson
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ */
+package com.stpaulmesh.bluepulse.data
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import androidx.core.content.ContextCompat
+import com.stpaulmesh.bluepulse.domain.GeoPoint
+
+/**
+ * The phone's most recent known position, if Location permission was granted. Uses Android's
+ * cached fix (no GPS is switched on by Blue Pulse), so it's approximate and costs no battery.
+ */
+object LocationHelper {
+    private var cached: GeoPoint? = null
+    private var cachedAt = 0L
+
+    @SuppressLint("MissingPermission")
+    fun lastKnown(context: Context): GeoPoint? {
+        val now = System.currentTimeMillis()
+        if (now - cachedAt < 30_000) return cached
+        cachedAt = now
+        val granted = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            .any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+        if (!granted) return null.also { cached = null }
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        val best: Location? = runCatching {
+            lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+                .maxByOrNull { it.time }
+        }.getOrNull()
+        cached = best?.takeIf { now - it.time < 30 * 60_000 }?.let { GeoPoint(it.latitude, it.longitude) }
+        return cached
+    }
+}

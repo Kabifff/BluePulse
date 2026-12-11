@@ -11,15 +11,26 @@ package com.stpaulmesh.bluepulse.data
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanResult
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder
+import com.stpaulmesh.bluepulse.decoder.BeaconParser
 import com.stpaulmesh.bluepulse.decoder.toHex
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
+import com.stpaulmesh.bluepulse.domain.AssignedNumbers
 import com.stpaulmesh.bluepulse.domain.RssiSample
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerDetectorEngine
+import com.stpaulmesh.bluepulse.domain.TrackerType
+import com.stpaulmesh.bluepulse.domain.estimateAdvertisingIntervalMs
 import com.stpaulmesh.bluepulse.service.AlertNotifier
 import com.stpaulmesh.bluepulse.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +38,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
@@ -42,29 +55,47 @@ import java.util.concurrent.ConcurrentHashMap
 object ScanManager {
     private const val ACTIVE_WINDOW_MS = 15_000L
     private const val FORGET_AFTER_MS = 60_000L
+    private const val FORGET_CLASSIC_AFTER_MS = 5 * 60_000L
+    private const val HISTORY_MS = 2 * 60_000L
     private const val WIDGET_MIN_INTERVAL_MS = 15_000L
+    private const val FAVORITE_ABSENT_MS = 2 * 60_000L
 
     private lateinit var appContext: Context
     private lateinit var settings: SettingsStore
+    lateinit var trackerHistory: TrackerHistoryStore
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val records = ConcurrentHashMap<String, DeviceRecord>()
+    private val rssiHistory = ConcurrentHashMap<String, ArrayDeque<RssiPoint>>()
+    private val advTimes = ConcurrentHashMap<String, ArrayDeque<Long>>()
     private val analyzer = AdvancedInterferenceAnalyzer()
     private val trackerEngine = TrackerDetectorEngine()
     private val decoder = AdvertisingPacketDecoder()
     private val followerAlerts = ConcurrentHashMap<String, TrackerAlert>()
     private val notifiedFollowers = mutableSetOf<String>()
+    private val trackerHistoryLastWrite = HashMap<String, Long>()
+    private val favoriteLastWrite = HashMap<String, Long>()
+    private val sessionSeen = HashSet<String>()
 
     private var scanJob: Job? = null
     private var tickerJob: Job? = null
     private var lastWidgetPush = 0L
     private var lastWidgetKey = ""
+    private var classicReceiver: BroadcastReceiver? = null
 
     private val _state = MutableStateFlow(ScanState())
     val state: StateFlow<ScanState> = _state
 
+    /** Every RSSI reading as it arrives — used by the finder for smooth, fast updates. */
+    private val _samples = MutableSharedFlow<RssiPoint>(extraBufferCapacity = 256)
+    val samples: SharedFlow<RssiPoint> = _samples
+
     fun init(context: Context, settingsStore: SettingsStore) {
         appContext = context.applicationContext
         settings = settingsStore
+        trackerHistory = TrackerHistoryStore(appContext)
+        AssignedNumbers.load(appContext)
     }
 
     val bluetoothAdapter: BluetoothAdapter?
@@ -79,7 +110,6 @@ object ScanManager {
             BleScannerRepository(bluetoothAdapter).startScan()
                 .catch { e -> _state.update { it.copy(error = e.message ?: "Scan stopped unexpectedly.") } }
                 .collect { onResult(it) }
-            // The flow only completes on error or stop
             _state.update { it.copy(isScanning = false) }
         }
         tickerJob = scope.launch {
@@ -97,11 +127,14 @@ object ScanManager {
         scanJob = null
         tickerJob = null
         _state.update { it.copy(isScanning = false) }
+        trackerHistory.save()
         scope.launch { WidgetUpdater.push(appContext, "IDLE", 0, force = true) }
     }
 
     fun clear() {
         records.clear()
+        rssiHistory.clear()
+        advTimes.clear()
         followerAlerts.clear()
         trackerEngine.reset()
         publish()
@@ -112,6 +145,26 @@ object ScanManager {
         records.computeIfPresent(address) { _, r -> r.copy(isTrusted = trusted) }
         publish()
     }
+
+    fun setFavorite(address: String, favorite: Boolean) {
+        settings.setFavorite(address, favorite)
+        if (favorite) settings.markFavoriteSeen(address, records[address]?.lastSeenMs ?: 0L, null, null)
+        refreshFavorite(address)
+    }
+
+    fun rename(address: String, nickname: String?) {
+        settings.rename(address, nickname)
+        refreshFavorite(address)
+    }
+
+    private fun refreshFavorite(address: String) {
+        val fav = settings.favorite(address)
+        records.computeIfPresent(address) { _, r -> r.copy(isFavorite = fav != null, nickname = fav?.nickname) }
+        publish()
+    }
+
+    fun rssiHistory(address: String): List<RssiPoint> =
+        rssiHistory[address]?.let { synchronized(it) { it.toList() } } ?: emptyList()
 
     @SuppressLint("MissingPermission")
     private fun onResult(result: ScanResult) {
@@ -124,14 +177,56 @@ object ScanManager {
             ?: runCatching { result.device.name }.getOrNull()
         val advertisedTx = result.scanRecord?.txPowerLevel?.takeIf { it != Int.MIN_VALUE }
 
+        // Signal history and advertising rhythm
+        val hist = rssiHistory.getOrPut(address) { ArrayDeque() }
+        synchronized(hist) {
+            hist.addLast(RssiPoint(address, now, result.rssi))
+            while (hist.isNotEmpty() && (now - hist.first().timeMs > HISTORY_MS || hist.size > 600)) hist.removeFirst()
+        }
+        val times = advTimes.getOrPut(address) { ArrayDeque() }
+        val interval = synchronized(times) {
+            times.addLast(now)
+            while (times.size > 24) times.removeFirst()
+            estimateAdvertisingIntervalMs(times.toList())
+        }
+        _samples.tryEmit(RssiPoint(address, now, result.rssi))
+
+        // Trackers
         val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty())
-        val alert = trackerEngine.recordSighting(address, trackerType, now)
-        if (alert?.isFollowingUser == true) {
-            followerAlerts[address] = alert
-            if (notifiedFollowers.add(address)) AlertNotifier.trackerFollowing(appContext, alert, name)
+        var flagged = false
+        if (trackerType.isTracker) {
+            val where = LocationHelper.lastKnown(appContext)
+            val alert = trackerEngine.recordSighting(address, trackerType, now, where)
+            flagged = alert?.isFollowingUser == true
+            if (alert != null && flagged) {
+                followerAlerts[address] = alert
+                if (notifiedFollowers.add(address)) AlertNotifier.trackerFollowing(appContext, alert, name)
+            }
+            val last = trackerHistoryLastWrite[address] ?: 0L
+            if (now - last > 30_000 || flagged) {
+                trackerHistoryLastWrite[address] = now
+                trackerHistory.record(address, trackerType, now, where, flagged)
+            }
         }
 
+        // Favorites and "new device" alerts
         val previous = records[address]
+        val fav = settings.favorite(address)
+        if (fav != null) {
+            val absentFor = now - (previous?.lastSeenMs ?: fav.lastSeenMs)
+            if (settings.alertFavorites.value && (previous == null || absentFor > FAVORITE_ABSENT_MS) && absentFor > FAVORITE_ABSENT_MS) {
+                AlertNotifier.favoriteNearby(appContext, fav.nickname ?: name ?: address, address)
+            }
+            if (now - (favoriteLastWrite[address] ?: 0L) > 30_000) {
+                favoriteLastWrite[address] = now
+                val where = LocationHelper.lastKnown(appContext)
+                settings.markFavoriteSeen(address, now, where?.lat, where?.lon)
+            }
+        }
+        if (sessionSeen.add(address) && settings.alertNewDevices.value && previous == null) {
+            AlertNotifier.newDevice(appContext, name ?: address, sessionSeen.size)
+        }
+
         records[address] = DeviceRecord(
             address = address,
             name = name ?: previous?.name,
@@ -145,16 +240,122 @@ object ScanManager {
             seenCount = (previous?.seenCount ?: 0) + 1,
             isConnectable = result.isConnectable,
             isTrusted = settings.isTrusted(address),
-            possibleFollower = alert?.isFollowingUser == true
+            possibleFollower = flagged || previous?.possibleFollower == true,
+            kind = RadioKind.LE,
+            companyName = AssignedNumbers.company(parsed?.manufacturerId),
+            beacon = parsed?.let { BeaconParser.parse(it) } ?: previous?.beacon,
+            advIntervalMs = interval,
+            isFavorite = fav != null,
+            nickname = fav?.nickname
         )
     }
 
+    // ---------------------------------------------------------------- classic Bluetooth discovery
+
+    @SuppressLint("MissingPermission")
+    fun startClassicDiscovery(): Boolean {
+        val adapter = bluetoothAdapter ?: return false
+        if (classicReceiver != null) return true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    BluetoothDevice.ACTION_FOUND -> onClassicFound(intent)
+                    BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> stopClassicDiscovery()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+        }
+        ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        classicReceiver = receiver
+        val started = runCatching { adapter.startDiscovery() }.getOrDefault(false)
+        if (!started) {
+            stopClassicDiscovery()
+            return false
+        }
+        _state.update { it.copy(classicScanning = true) }
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopClassicDiscovery() {
+        classicReceiver?.let { runCatching { appContext.unregisterReceiver(it) } }
+        classicReceiver = null
+        runCatching { bluetoothAdapter?.cancelDiscovery() }
+        _state.update { it.copy(classicScanning = false) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun onClassicFound(intent: Intent) {
+        val device: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }) ?: return
+        val now = System.currentTimeMillis()
+        val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
+            .takeIf { it != Short.MIN_VALUE.toInt() } ?: -100
+        val address = device.address ?: return
+        val btClass: BluetoothClass? = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS)
+        }
+        val previous = records[address]
+        if (previous != null && previous.kind == RadioKind.LE) return // already known over LE
+        val fav = settings.favorite(address)
+        records[address] = DeviceRecord(
+            address = address,
+            name = runCatching { device.name }.getOrNull() ?: previous?.name,
+            rssi = rssi,
+            txPower = null,
+            estimatedDistanceMeters = analyzer.calculateDistance(rssi),
+            rawHex = "",
+            trackerType = TrackerType.STANDARD_BLE,
+            firstSeenMs = previous?.firstSeenMs ?: now,
+            lastSeenMs = now,
+            seenCount = (previous?.seenCount ?: 0) + 1,
+            isConnectable = false,
+            isTrusted = settings.isTrusted(address),
+            possibleFollower = false,
+            kind = RadioKind.CLASSIC,
+            isFavorite = fav != null,
+            nickname = fav?.nickname,
+            classicType = btClass?.let { classLabel(it.majorDeviceClass) }
+        )
+        publish()
+    }
+
+    private fun classLabel(major: Int): String = when (major) {
+        BluetoothClass.Device.Major.AUDIO_VIDEO -> "Audio / video"
+        BluetoothClass.Device.Major.COMPUTER -> "Computer"
+        BluetoothClass.Device.Major.PHONE -> "Phone"
+        BluetoothClass.Device.Major.PERIPHERAL -> "Keyboard / mouse / peripheral"
+        BluetoothClass.Device.Major.WEARABLE -> "Wearable"
+        BluetoothClass.Device.Major.HEALTH -> "Health"
+        BluetoothClass.Device.Major.IMAGING -> "Printer / camera"
+        BluetoothClass.Device.Major.NETWORKING -> "Network access point"
+        BluetoothClass.Device.Major.TOY -> "Toy"
+        else -> "Other"
+    }
+
+    // ---------------------------------------------------------------- publishing
+
     private fun publish() {
         val now = System.currentTimeMillis()
-        records.entries.removeIf { now - it.value.lastSeenMs > FORGET_AFTER_MS }
+        records.entries.removeIf {
+            val limit = if (it.value.kind == RadioKind.CLASSIC) FORGET_CLASSIC_AFTER_MS else FORGET_AFTER_MS
+            now - it.value.lastSeenMs > limit
+        }
+        rssiHistory.keys.removeIf { !records.containsKey(it) }
+        advTimes.keys.removeIf { !records.containsKey(it) }
 
         val snapshot = records.values.sortedByDescending { it.rssi }
-        val active = snapshot.filter { !it.isTrusted && now - it.lastSeenMs <= ACTIVE_WINDOW_MS }
+        val active = snapshot.filter {
+            it.kind == RadioKind.LE && !it.isTrusted && now - it.lastSeenMs <= ACTIVE_WINDOW_MS
+        }
         val report = analyzer.analyze(active.map { RssiSample(it.address, it.rssi) }, now)
 
         _state.update {

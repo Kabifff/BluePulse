@@ -9,11 +9,14 @@
  */
 package com.stpaulmesh.bluepulse.data
 
+import com.stpaulmesh.bluepulse.decoder.BeaconInfo
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerType
 
-/** Latest known state of one Bluetooth LE device seen by the scanner. */
+enum class RadioKind(val label: String) { LE("Bluetooth LE"), CLASSIC("Classic Bluetooth") }
+
+/** Latest known state of one Bluetooth device seen by the scanner. */
 data class DeviceRecord(
     val address: String,
     val name: String?,
@@ -27,13 +30,24 @@ data class DeviceRecord(
     val seenCount: Int,
     val isConnectable: Boolean,
     val isTrusted: Boolean,
-    val possibleFollower: Boolean
+    val possibleFollower: Boolean,
+    val kind: RadioKind = RadioKind.LE,
+    val companyName: String? = null,
+    val beacon: BeaconInfo? = null,
+    val advIntervalMs: Long? = null,
+    val isFavorite: Boolean = false,
+    val nickname: String? = null,
+    val classicType: String? = null
 ) {
-    val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: "Unknown Node"
+    val displayName: String
+        get() = nickname?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "Unknown Node"
 }
+
+data class RssiPoint(val address: String, val timeMs: Long, val rssi: Int)
 
 data class ScanState(
     val isScanning: Boolean = false,
+    val classicScanning: Boolean = false,
     val devices: List<DeviceRecord> = emptyList(),
     val report: InterferenceReport? = null,
     val followerAlerts: List<TrackerAlert> = emptyList(),

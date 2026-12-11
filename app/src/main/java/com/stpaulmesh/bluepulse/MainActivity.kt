@@ -14,6 +14,7 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -68,7 +69,9 @@ class MainActivity : ComponentActivity() {
                 BluePulseRoot(
                     viewModel = viewModel,
                     withBluetooth = ::withBluetooth,
-                    onExportCsv = ::exportAndShare
+                    onExportCsv = ::exportAndShare,
+                    onOpenMap = ::openMap,
+                    onMessage = ::toast
                 )
             }
         }
@@ -134,6 +137,12 @@ class MainActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_SUBJECT, file.name)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(send, "Share scan log"))
+    }
+
+    private fun openMap(lat: Double, lon: Double, label: String) {
+        val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(label)})")
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            .onFailure { toast("No maps app found. Location: $lat, $lon") }
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()

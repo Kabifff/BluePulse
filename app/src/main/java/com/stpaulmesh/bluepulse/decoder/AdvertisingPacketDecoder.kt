@@ -9,14 +9,19 @@
  */
 package com.stpaulmesh.bluepulse.decoder
 
-data class ParsedAdPacket(
+class ParsedAdPacket(
     val flags: Int?,
     val serviceUuids: List<String>,
     val serviceDataUuids: List<String>,
+    /** Service data payloads keyed by 16-bit UUID ("FEAA"), payload excludes the UUID itself. */
+    val serviceData: Map<String, ByteArray>,
     val localName: String?,
     val manufacturerId: Int?,
+    /** Manufacturer payload after the 2-byte company ID. */
+    val manufacturerData: ByteArray?,
     val manufacturerDataHex: String?,
     val txPowerLevel: Int?,
+    val appearance: Int?,
     val rawHex: String
 ) {
     val allServiceUuids: List<String> get() = (serviceUuids + serviceDataUuids).distinct()
@@ -28,11 +33,13 @@ class AdvertisingPacketDecoder {
         val rawHex = bytes.toHex()
         var flags: Int? = null
         var manufacturerId: Int? = null
-        var manufacturerDataHex: String? = null
+        var manufacturerData: ByteArray? = null
         var txPower: Int? = null
         var localName: String? = null
+        var appearance: Int? = null
         val serviceUuids = mutableListOf<String>()
         val serviceDataUuids = mutableListOf<String>()
+        val serviceData = linkedMapOf<String, ByteArray>()
 
         var index = 0
         while (index < bytes.size) {
@@ -51,6 +58,9 @@ class AdvertisingPacketDecoder {
                 0x0A -> {
                     if (dataLength > 0) txPower = bytes[dataStart].toInt()
                 }
+                0x19 -> {
+                    if (dataLength >= 2) appearance = u16le(bytes, dataStart)
+                }
                 0x08, 0x09 -> {
                     if (dataLength > 0) {
                         localName = String(bytes.copyOfRange(dataStart, dataStart + dataLength), Charsets.UTF_8)
@@ -58,9 +68,8 @@ class AdvertisingPacketDecoder {
                 }
                 0xFF -> {
                     if (dataLength >= 2) {
-                        manufacturerId = ((bytes[dataStart + 1].toInt() and 0xFF) shl 8) or (bytes[dataStart].toInt() and 0xFF)
-                        val payload = bytes.copyOfRange(dataStart + 2, dataStart + dataLength)
-                        manufacturerDataHex = payload.toHex()
+                        manufacturerId = u16le(bytes, dataStart)
+                        manufacturerData = bytes.copyOfRange(dataStart + 2, dataStart + dataLength)
                     }
                 }
                 0x02, 0x03 -> {
@@ -80,6 +89,8 @@ class AdvertisingPacketDecoder {
                 0x16 -> {
                     if (dataLength >= 2) {
                         serviceDataUuids.add(uuid16(bytes[dataStart + 1], bytes[dataStart]))
+                        val key = "%02X%02X".format(bytes[dataStart + 1], bytes[dataStart])
+                        serviceData[key] = bytes.copyOfRange(dataStart + 2, dataStart + dataLength)
                     }
                 }
             }
@@ -90,22 +101,30 @@ class AdvertisingPacketDecoder {
             flags = flags,
             serviceUuids = serviceUuids,
             serviceDataUuids = serviceDataUuids,
+            serviceData = serviceData,
             localName = localName,
             manufacturerId = manufacturerId,
-            manufacturerDataHex = manufacturerDataHex,
+            manufacturerData = manufacturerData,
+            manufacturerDataHex = manufacturerData?.toHex(),
             txPowerLevel = txPower,
+            appearance = appearance,
             rawHex = rawHex
         )
     }
+
+    private fun u16le(b: ByteArray, i: Int) = ((b[i + 1].toInt() and 0xFF) shl 8) or (b[i].toInt() and 0xFF)
 
     private fun uuid16(high: Byte, low: Byte): String =
         "0000%02X%02X-0000-1000-8000-00805F9B34FB".format(high, low)
 
     /** 128-bit UUIDs are sent little-endian, so reverse before formatting. */
-    private fun uuid128(littleEndian: ByteArray): String {
-        val h = littleEndian.reversedArray().toHex()
-        return "${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20)}"
-    }
+    private fun uuid128(littleEndian: ByteArray): String = formatUuid(littleEndian.reversedArray())
+}
+
+/** Formats 16 big-endian bytes as a standard UUID string. */
+fun formatUuid(bigEndian: ByteArray): String {
+    val h = bigEndian.toHex()
+    return "${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20, 32)}"
 }
 
 fun ByteArray.toHex(): String = joinToString("") { "%02X".format(it) }

@@ -10,6 +10,7 @@
 package com.stpaulmesh.bluepulse.service
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -24,42 +25,80 @@ import com.stpaulmesh.bluepulse.MainActivity
 import com.stpaulmesh.bluepulse.R
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 
-/** Posts a high-priority notification when an item tracker seems to be traveling with you. */
+/** Tracker warnings, "your favorite is nearby" and "new device detected" notifications. */
 object AlertNotifier {
-    private const val CHANNEL_ID = "BluePulseTrackerAlerts"
+    private const val TRACKER_CHANNEL = "BluePulseTrackerAlerts"
+    private const val DEVICE_CHANNEL = "BluePulseDeviceAlerts"
+    private const val NEW_DEVICE_ID = 4242
+    private var lastNewDeviceAlert = 0L
 
+    private fun canNotify(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun ensureChannels(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel(TRACKER_CHANNEL, "Tracker alerts", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(DEVICE_CHANNEL, "Device alerts", NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    private fun openApp(context: Context, code: Int) = PendingIntent.getActivity(
+        context, code, Intent(context, MainActivity::class.java),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    @SuppressLint("MissingPermission") // checked by canNotify()
     fun trackerFollowing(context: Context, alert: TrackerAlert, name: String?) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(CHANNEL_ID, "Tracker alerts", NotificationManager.IMPORTANCE_HIGH)
-            context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
-        }
-
+        if (!canNotify(context)) return
+        ensureChannels(context)
         val minutes = (alert.lastSeenMs - alert.firstSeenMs) / 60_000
-        val open = PendingIntent.getActivity(
-            context, 2, Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val where = if (alert.distinctPlaces >= 2) " at ${alert.distinctPlaces} different places" else ""
+        val notification = NotificationCompat.Builder(context, TRACKER_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_pulse)
             .setContentTitle("Possible tracker nearby")
-            .setContentText("${alert.type.label} ${name?.let { "($it) " } ?: ""}has been near you for $minutes min.")
+            .setContentText("${alert.type.label} ${name?.let { "($it) " } ?: ""}has been near you for $minutes min$where.")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "${alert.type.label} ${alert.deviceAddress} has been seen ${alert.detectionCount} times over $minutes minutes. " +
-                        "If you don't own it, open Blue Pulse and use the proximity radar to find it."
+                    "${alert.type.label} ${alert.deviceAddress} has been seen ${alert.detectionCount} times over $minutes minutes$where. " +
+                        "If you don't own it, open Blue Pulse and use the finder to locate it."
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(open)
+            .setContentIntent(openApp(context, 2))
             .setAutoCancel(true)
             .build()
+        runCatching { NotificationManagerCompat.from(context).notify(alert.deviceAddress.hashCode(), notification) }
+    }
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(alert.deviceAddress.hashCode(), notification)
-        }
+    @SuppressLint("MissingPermission") // checked by canNotify()
+    fun favoriteNearby(context: Context, name: String, address: String) {
+        if (!canNotify(context)) return
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, DEVICE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pulse)
+            .setContentTitle("$name is nearby")
+            .setContentText("Your favorite device $address is in range again.")
+            .setContentIntent(openApp(context, 3))
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(("fav$address").hashCode(), notification) }
+    }
+
+    @SuppressLint("MissingPermission") // checked by canNotify()
+    fun newDevice(context: Context, name: String, totalThisSession: Int) {
+        if (!canNotify(context)) return
+        val now = System.currentTimeMillis()
+        if (now - lastNewDeviceAlert < 10_000) return // at most one sound every 10 s
+        lastNewDeviceAlert = now
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, DEVICE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pulse)
+            .setContentTitle("New Bluetooth device: $name")
+            .setContentText("$totalThisSession devices detected this session.")
+            .setContentIntent(openApp(context, 4))
+            .setOnlyAlertOnce(false)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(NEW_DEVICE_ID, notification) }
     }
 }

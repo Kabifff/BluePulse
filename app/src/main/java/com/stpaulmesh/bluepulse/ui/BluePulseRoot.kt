@@ -11,9 +11,10 @@ package com.stpaulmesh.bluepulse.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -30,19 +31,23 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val tabs = listOf(
     Tab("scan", "Scan", Icons.Filled.Search),
+    Tab("trackers", "Trackers", Icons.Filled.Warning),
     Tab("beacon", "Beacon", Icons.AutoMirrored.Filled.Send),
     Tab("settings", "Settings", Icons.Filled.Settings)
 )
 
-/** Simple screen switcher: three tabs, plus device-detail and GATT screens pushed on top. */
+/** Simple screen switcher: four tabs, plus device, finder, GATT, terminal and paired screens on top. */
 @Composable
 fun BluePulseRoot(
     viewModel: MainViewModel,
     withBluetooth: (() -> Unit) -> Unit,
-    onExportCsv: () -> Unit
+    onExportCsv: () -> Unit,
+    onOpenMap: (Double, Double, String) -> Unit,
+    onMessage: (String) -> Unit
 ) {
     var route by rememberSaveable { mutableStateOf("scan") }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
 
     val bottomBar: @Composable () -> Unit = {
         NavigationBar {
@@ -56,6 +61,7 @@ fun BluePulseRoot(
             }
         }
     }
+    val startScan = { withBluetooth { viewModel.startScanning() } }
 
     when {
         route.startsWith("device:") -> {
@@ -64,25 +70,55 @@ fun BluePulseRoot(
             DeviceDetailScreen(
                 address = address,
                 device = state.devices.firstOrNull { it.address == address },
+                rssiHistory = viewModel.rssiHistory(address),
+                bondState = viewModel.bondState(address),
                 onBack = { route = "scan" },
                 onTrustedChange = { viewModel.setTrusted(address, it) },
+                onFavoriteChange = { viewModel.setFavorite(address, it) },
+                onRename = { viewModel.rename(address, it) },
+                onPair = {
+                    withBluetooth {
+                        if (!viewModel.pair(address)) onMessage("Android didn't start pairing. Try from Bluetooth settings.")
+                    }
+                },
+                onFind = { route = "finder:$address" },
                 onInspectGatt = {
                     withBluetooth {
                         viewModel.connectGatt(address)
                         route = "gatt:$address"
                     }
-                },
+                }
+            )
+        }
+
+        route.startsWith("finder:") -> {
+            val address = route.removePrefix("finder:")
+            BackHandler { route = "device:$address" }
+            FinderScreen(
+                address = address,
+                device = state.devices.firstOrNull { it.address == address },
+                favorite = favorites[address],
+                isScanning = state.isScanning,
+                onStartScanning = startScan,
+                onBack = { route = "device:$address" },
                 playTone = viewModel::playTone,
-                stopTone = viewModel::stopTone
+                stopTone = viewModel::stopTone,
+                onOpenMap = onOpenMap
             )
         }
 
         route.startsWith("gatt:") -> {
             val address = route.removePrefix("gatt:")
-            val services by viewModel.gatt.gattServices.collectAsStateWithLifecycle()
-            val connection by viewModel.gatt.connectionState.collectAsStateWithLifecycle()
-            val values by viewModel.gatt.values.collectAsStateWithLifecycle()
-            val message by viewModel.gatt.message.collectAsStateWithLifecycle()
+            val g = viewModel.gatt
+            val services by g.gattServices.collectAsStateWithLifecycle()
+            val connection by g.connectionState.collectAsStateWithLifecycle()
+            val values by g.values.collectAsStateWithLifecycle()
+            val notifying by g.notifying.collectAsStateWithLifecycle()
+            val summary by g.summary.collectAsStateWithLifecycle()
+            val mtu by g.mtu.collectAsStateWithLifecycle()
+            val log by g.log.collectAsStateWithLifecycle()
+            val uart by g.uartProfile.collectAsStateWithLifecycle()
+            val message by g.message.collectAsStateWithLifecycle()
             val leave = {
                 viewModel.disconnectGatt()
                 route = "device:$address"
@@ -90,15 +126,55 @@ fun BluePulseRoot(
             BackHandler { leave() }
             GattInspectorScreen(
                 deviceAddress = address,
-                deviceName = state.devices.firstOrNull { it.address == address }?.name,
+                deviceName = state.devices.firstOrNull { it.address == address }?.displayName,
                 connectionState = connection,
                 services = services,
                 values = values,
+                notifying = notifying,
+                summary = summary,
+                mtu = mtu,
+                log = log,
+                uartProfile = uart,
                 message = message,
                 onBackClick = leave,
                 onReconnect = { withBluetooth { viewModel.connectGatt(address) } },
+                onOpenUart = { route = "uart:$address" },
                 onReadCharacteristic = viewModel::readCharacteristic,
-                onWriteCharacteristic = viewModel::writeCharacteristic
+                onWriteCharacteristic = viewModel::writeCharacteristic,
+                onNotify = viewModel::setNotify
+            )
+        }
+
+        route.startsWith("uart:") -> {
+            val address = route.removePrefix("uart:")
+            BackHandler { route = "gatt:$address" }
+            UartTerminalScreen(
+                gatt = viewModel.gatt,
+                title = state.devices.firstOrNull { it.address == address }?.displayName ?: address,
+                onBack = { route = "gatt:$address" }
+            )
+        }
+
+        route == "paired" -> {
+            BackHandler { route = "settings" }
+            PairedDevicesScreen(
+                devices = viewModel.pairedDevices(),
+                onBack = { route = "settings" },
+                onOpen = { route = "device:$it" }
+            )
+        }
+
+        route == "trackers" -> {
+            val history by viewModel.trackerHistory.collectAsStateWithLifecycle()
+            TrackersScreen(
+                liveTrackers = state.devices.filter { it.trackerType.isTracker },
+                history = history,
+                isScanning = state.isScanning,
+                onStartScanning = startScan,
+                onOpenDevice = { route = "device:$it" },
+                onOpenMap = onOpenMap,
+                onClearHistory = viewModel::clearTrackerHistory,
+                bottomBar = bottomBar
             )
         }
 
@@ -107,7 +183,8 @@ fun BluePulseRoot(
             BeaconScreen(
                 status = status,
                 phoneName = viewModel.phoneBluetoothName(),
-                onStart = { uuid -> withBluetooth { viewModel.startBeacon(uuid) } },
+                onStart = { config -> withBluetooth { viewModel.startBeacon(config) } },
+                onError = viewModel::beaconError,
                 onStop = viewModel::stopBeacon,
                 bottomBar = bottomBar
             )
@@ -116,21 +193,34 @@ fun BluePulseRoot(
         route == "settings" -> {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
+            val alertFav by viewModel.alertFavorites.collectAsStateWithLifecycle()
+            val alertNew by viewModel.alertNewDevices.collectAsStateWithLifecycle()
             SettingsScreen(
                 themeMode = themeMode,
                 dynamicColor = dynamicColor,
                 autoReconnect = state.autoReconnectEnabled,
+                alertFavorites = alertFav,
+                alertNewDevices = alertNew,
                 onThemeMode = viewModel::setThemeMode,
                 onDynamicColor = viewModel::setDynamicColor,
                 onAutoReconnect = viewModel::toggleAutoReconnect,
+                onAlertFavorites = viewModel::setAlertFavorites,
+                onAlertNewDevices = viewModel::setAlertNewDevices,
+                onOpenPaired = { withBluetooth { route = "paired" } },
                 bottomBar = bottomBar
             )
         }
 
         else -> BluePulseDashboardScreen(
             viewModel = viewModel,
-            onStartScanning = { withBluetooth { viewModel.startScanning() } },
+            onStartScanning = startScan,
+            onClassicScan = {
+                withBluetooth {
+                    if (!viewModel.startClassicScan()) onMessage("Classic Bluetooth discovery couldn't start.")
+                }
+            },
             onOpenDevice = { route = "device:$it" },
+            onOpenPaired = { withBluetooth { route = "paired" } },
             onExport = onExportCsv,
             bottomBar = bottomBar
         )
