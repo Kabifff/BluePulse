@@ -1,0 +1,52 @@
+name: Blue Pulse Windows CI
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: bluepulse_windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build installed and portable EXEs
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path
+          $common = @('--noconfirm','--windowed','--icon',"$root\bluepulse.ico",'--add-data',"$root\bluepulse.ico;.",
+                      '--collect-all','customtkinter','--collect-submodules','bleak','--collect-all','winrt')
+          foreach ($flavor in 'installed','portable') {
+            New-Item -ItemType Directory -Force "build\$flavor" | Out-Null
+            Copy-Item bluepulse_desktop.py "build\$flavor\"
+            Set-Content "build\$flavor\bluepulse_flavor.py" "FLAVOR = `"$flavor`""
+          }
+          pyinstaller @common --onedir --name BluePulse --workpath build\work-installed --specpath build build\installed\bluepulse_desktop.py
+          pyinstaller @common --onefile --name BluePulse-Portable --workpath build\work-portable --specpath build build\portable\bluepulse_desktop.py
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          & "C:\Program Files (x86)\NSIS\makensis.exe" installer\bluepulse.nsi
+
+      - name: Upload Windows builds
+        uses: actions/upload-artifact@v4
+        with:
+          name: blue-pulse-windows
+          path: |
+            bluepulse_windows/dist/BluePulse-Setup-*.exe
+            bluepulse_windows/dist/BluePulse-Portable.exe

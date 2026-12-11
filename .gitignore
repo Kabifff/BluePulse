@@ -1,0 +1,22 @@
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing secrets - never commit
+keystore.properties
+*.jks
+*.keystore
+
+# Windows build
+bluepulse_windows/build/
+bluepulse_windows/dist/
+bluepulse_windows/venv/
+bluepulse_windows/BluePulse_Data/
+__pycache__/
+*.pyc
