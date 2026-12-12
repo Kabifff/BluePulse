@@ -1,0 +1,41 @@
+# One-time job: publishes the files in .release/ as a GitHub release, tags both versions,
+# then deletes this temporary branch. It only exists on the release-assets branch.
+name: Publish release files
+
+on:
+  push:
+    branches: [ "release-assets" ]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tag 1.0.0
+        run: |
+          if ! git ls-remote --exit-code --tags origin refs/tags/v1.0.0 >/dev/null; then
+            git tag v1.0.0 17103faac8fbf46be601ba0cb379b114676fe92e
+            git push origin v1.0.0
+          fi
+
+      - name: Create the 1.1.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd .release
+          sha256sum -c SHA256SUMS.txt
+          gh release create v1.1.0 \
+            --target dec924db8030d85c9e9963463326634848328024 \
+            --title "Blue Pulse 1.1.0" \
+            --notes-file notes.md \
+            --latest \
+            BluePulse-1.1.0.apk BluePulse-Setup-1.1.0.exe BluePulse-Portable-1.1.0.exe SHA256SUMS.txt
+
+      - name: Remove the temporary branch
+        run: git push origin --delete release-assets
