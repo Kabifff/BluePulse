@@ -19,8 +19,10 @@ from GitHub, or the other way round, because the signing keys differ.
 Files:
 - `fdroid/com.stpaulmesh.bluepulse.yml`: the build recipe. It builds `v1.1.1`, the first version
   made for F-Droid, so that tag must exist first (merging the change that added this file makes it).
-- `fastlane/metadata/android/en-US/`: store text and icon. F-Droid reads them from the repo.
-  Screenshots can go in `images/phoneScreenshots/` (PNG or JPEG) whenever you like.
+- `fastlane/metadata/android/en-US/`: store text, icon and screenshots. F-Droid reads them from the
+  repo. The screenshots are the real screens drawn with made-up devices; after changing a screen,
+  draw them again with
+  `./gradlew :app:testDebugUnitTest --tests '*StoreScreenshots*' -Pbp.shots`.
 
 1. On GitLab, fork https://gitlab.com/fdroid/fdroiddata and copy `fdroid/com.stpaulmesh.bluepulse.yml`
    to `metadata/com.stpaulmesh.bluepulse.yml`.

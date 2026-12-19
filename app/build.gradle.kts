@@ -77,6 +77,16 @@ android {
     lint {
         abortOnError = false
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Store screenshots: ./gradlew :app:testDebugUnitTest --tests '*StoreScreenshots*' -Pbp.shots
+        // Left out of ordinary test runs, so they don't start Robolectric.
+        unitTests.all {
+            it.systemProperty("bp.shots", if (project.hasProperty("bp.shots")) "on" else "off")
+            it.maxHeapSize = "2g"
+            if (!project.hasProperty("bp.shots")) it.exclude("**/StoreScreenshots*")
+        }
+    }
 }
 
 dependencies {
@@ -95,4 +105,10 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Store screenshots (StoreScreenshots), drawn on the computer with Robolectric.
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
