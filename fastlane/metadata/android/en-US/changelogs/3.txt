@@ -1,0 +1,1 @@
+Blue Pulse 1.1.1: release builds are now ready for F-Droid (built unsigned for F-Droid to sign), and each new version is tagged and published on GitHub automatically.

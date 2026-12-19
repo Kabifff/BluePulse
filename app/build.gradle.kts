@@ -7,7 +7,8 @@ plugins {
 }
 
 // Release signing: put a keystore.properties file in the project root (never commit it),
-// or set the BLUEPULSE_KEYSTORE_* environment variables in CI.
+// or set the BLUEPULSE_KEYSTORE_* environment variables in CI. Without either, release builds come
+// out unsigned, as F-Droid needs (it signs the builds it makes itself).
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -23,8 +24,8 @@ android {
         applicationId = "com.stpaulmesh.bluepulse"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     val storePath = signingValue("storeFile", "BLUEPULSE_KEYSTORE_FILE")
@@ -44,8 +45,14 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
+    }
+
+    // F-Droid rejects the encrypted list of dependencies that Android Studio adds to APKs.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     compileOptions {

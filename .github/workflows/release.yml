@@ -1,0 +1,74 @@
+name: Release
+
+# Publishes a release when the Android version (versionName in app/build.gradle.kts) changes on
+# main: tags the commit v<version>, which is what F-Droid builds from and watches for updates, and
+# attaches the Android and Windows files. Pushes that don't change the version publish nothing.
+on:
+  push:
+    branches: [ "main" ]
+    paths: [ "app/build.gradle.kts" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Couldn't read the version from app/build.gradle.kts"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  android:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  windows:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    uses: ./.github/workflows/windows.yml
+
+  publish:
+    needs: [version, android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Name the files with the version
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          [ -f BluePulse-Portable.exe ] && mv BluePulse-Portable.exe "BluePulse-Portable-$V.exe"
+          ls -la
+          sha256sum -- * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Blue Pulse ${{ needs.version.outputs.version }}
+          generate_release_notes: true
+          body: |
+            **Android 8.0+:** download `BluePulse-…apk` on your phone and open it.
+            **Windows 10/11:** `BluePulse-Setup-…exe` installs it; `BluePulse-Portable-…exe` runs without installing.
+            Free software under the GNU GPL v3.0 or later.
+          files: dist/*
