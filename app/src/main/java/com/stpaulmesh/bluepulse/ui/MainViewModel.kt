@@ -77,7 +77,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val connectionStore = (app as BluePulseApp).connectionHistory
     @Volatile private var ringing = false
 
-    /** Null in the Google Play build, which Play keeps up to date. */
+    /** Null in the store build (F-Droid / Google Play), which the store keeps up to date. */
     val updater: AppUpdater? = UpdaterProvider.create(app)
     val updateState: StateFlow<UpdateState> = updater?.state ?: MutableStateFlow(UpdateState.Idle)
     val updatesEnabled: StateFlow<Boolean> = settings.updatesEnabled

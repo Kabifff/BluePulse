@@ -68,12 +68,13 @@ class GithubAppUpdater(context: Context) : AppUpdater {
         val json = JSONObject(httpGetText("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest"))
         val assets = json.optJSONArray("assets") ?: return null
         val list = (0 until assets.length()).map { assets.getJSONObject(it) }
-        val apk = list.filter { it.optString("name").endsWith(".apk", ignoreCase = true) }
-            .sortedBy { a ->
-                val n = a.optString("name").lowercase()
-                // Prefer the plain release APK over debug or Play-flavored files.
-                (if ("debug" in n) 2 else 0) + (if ("play" in n) 1 else 0)
-            }
+        // CI's "-test" / debug APKs are signed with a throwaway key, so they could never install
+        // over a release; skip them. Prefer the plain APK over a store-flavored one.
+        val apk = list.filter {
+            val n = it.optString("name").lowercase()
+            n.endsWith(".apk") && "-test" !in n && "debug" !in n
+        }
+            .sortedBy { a -> if ("store" in a.optString("name").lowercase()) 1 else 0 }
             .firstOrNull() ?: return null
         val apkName = apk.getString("name")
         val sha256 = list.firstOrNull { it.optString("name").equals("$apkName.sha256", ignoreCase = true) }
@@ -308,7 +309,10 @@ class GithubAppUpdater(context: Context) : AppUpdater {
         fun parseChecksum(text: String, apkName: String): String? {
             val hex = Regex("\\b[0-9a-fA-F]{64}\\b")
             val lines = text.lines().filter { it.isNotBlank() }
-            val line = lines.firstOrNull { it.contains(apkName) } ?: lines.singleOrNull() ?: return null
+            // sha256sum lines are "<hash>  <name>" (or "<hash> *<name>" in binary mode).
+            val line = lines.firstOrNull { l ->
+                l.trim().split(Regex("\\s+")).lastOrNull()?.removePrefix("*") == apkName
+            } ?: lines.singleOrNull() ?: return null
             return hex.find(line)?.value?.lowercase()
         }
     }

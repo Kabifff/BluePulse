@@ -1,0 +1,1 @@
+Blue Pulse 1.1.1: ready for F-Droid (release builds come out unsigned for F-Droid to sign), each new version is tagged and published on GitHub automatically, and the scan screen's title no longer wraps onto three lines on narrower phones.

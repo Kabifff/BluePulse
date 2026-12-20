@@ -1,0 +1,50 @@
+Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.4 GHz band is, finds lost devices with a direction pointer, decodes beacons and raw advertising packets, talks to GATT services and serial-over-BLE devices, and warns you about item trackers that seem to be following you.
+
+<b>Finding devices</b>
+<ul>
+<li>Direction pointer: hold the phone against your chest, turn in a circle, and the arrow points at the strongest signal</li>
+<li>Warmer/colder indicator, rough distance, live signal graph and proximity radar</li>
+<li>Audio finder that beeps higher as you get closer</li>
+<li>Favorites with your own names, with the last time and place each was seen</li>
+<li>Alerts when a favorite comes back in range, or when any new device appears</li>
+</ul>
+
+<b>Scanning</b>
+<ul>
+<li>Live Bluetooth LE scan with signal strength, distance, first and last seen, and classic Bluetooth discovery</li>
+<li>Spectrum health rating (low, medium, high, severe) with advice</li>
+<li>Filters, sorting, maker names from Bluetooth company IDs and names for standard services</li>
+<li>Packet decoder and beacon decoding: iBeacon, AltBeacon, Eddystone UID, URL and TLM</li>
+<li>CSV export, background monitoring and a home screen widget</li>
+</ul>
+
+<b>Trackers</b>
+<ul>
+<li>Detects Apple Find My, Samsung SmartTag and Tile trackers</li>
+<li>"Following you" alert when one stays near you for about ten minutes or turns up in three places</li>
+<li>Find any tracker with the arrow, follow it when it changes its Bluetooth address, and ring it when the tracker allows it</li>
+<li>Tracker history kept on the phone</li>
+</ul>
+
+<b>Connecting</b>
+<ul>
+<li>GATT services, characteristics and descriptors with readable names; read, write, notifications and indications</li>
+<li>Decoded values: battery, heart rate, temperature, humidity, pressure, device information and more</li>
+<li>Serial terminal and plotter for Nordic UART, HM-10 and Microchip UART devices</li>
+<li>Pairing and automatic reconnecting</li>
+</ul>
+
+<b>Tools</b>
+<ul>
+<li>Paired device manager: connect or disconnect audio, battery level, audio codec, unpair</li>
+<li>Connection history, and per-device media volume and "press play" when a device connects</li>
+<li>Left-behind alert when a favorite drops out of range</li>
+<li>Classic Bluetooth serial (SPP) terminal with macros, hex view and repeat</li>
+<li>Use the phone as a Bluetooth keyboard, mouse and media remote</li>
+<li>Bluetooth adapter details, a Quick Settings tile, and sending files over Bluetooth</li>
+</ul>
+
+<b>Broadcasting</b>
+Turn the phone into a test device: a connectable peripheral, or an iBeacon, AltBeacon, Eddystone UID or Eddystone URL beacon.
+
+Blue Pulse has no internet permission: nothing you scan leaves your phone. Location is only read from Android's last known position, to remember where favorites and trackers were seen. Tracker alerts are a helpful hint, not a guarantee.

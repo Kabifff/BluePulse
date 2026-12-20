@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stpaulmesh.bluepulse.data.DeviceRecord
@@ -129,7 +130,8 @@ fun BluePulseDashboardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Blue Pulse - Spectrum Diagnostic") },
+                // The full name wrapped onto three lines (and was cut off) on narrower phones.
+                title = { Text("Blue Pulse", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     IconButton(onClick = onExport, enabled = state.devices.isNotEmpty()) {
                         Icon(Icons.Filled.Share, contentDescription = "Export CSV log")

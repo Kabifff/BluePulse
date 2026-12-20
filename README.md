@@ -110,10 +110,10 @@ Turn the phone into a test device: a connectable peripheral, or an iBeacon, AltB
 Off by default. Turn on **Settings › Updates › Updates from GitHub** and Blue Pulse checks this repository's latest release once a day, and whenever you tap **Check now**. When there's a newer version it shows what's new. Then:
 
 1. **Download** fetches `BluePulse-<version>.apk` over HTTPS from GitHub only.
-2. Blue Pulse checks that the file is Blue Pulse, that it's newer, and that it's signed with the same key as the installed app. If the release has a `.sha256` file, it checks that too.
+2. Blue Pulse checks that the file is Blue Pulse, that it's newer, and that it's signed with the same key as the installed app. If the release has a `SHA256SUMS.txt` (or a `.sha256` file), it checks that too.
 3. **Install** hands the file to Android's installer, which asks you to confirm. The first time, Android also asks you to allow "Install unknown apps" for Blue Pulse. Your settings and history are kept.
 
-With updates off, the app never goes online. The Google Play build doesn't include the updater at all; Play updates it.
+With updates off, the app never goes online. The store build (F-Droid and Google Play) doesn't include the updater at all; the store updates it.
 
 ## How the direction pointer works
 
@@ -133,10 +133,11 @@ Requirements: JDK 17+, Android SDK 35 (Android Studio installs both).
 
 ```
 ./gradlew test assembleGithubRelease      # sideload APK with the opt-in updater
-./gradlew bundlePlayRelease                  # App Bundle for Google Play (no updater, no internet permission)
+./gradlew assembleStoreRelease            # F-Droid / store APK (no updater, no internet permission)
+./gradlew bundleStoreRelease              # App Bundle for Google Play (same store build)
 ```
 
-The APK lands in `app/build/outputs/apk/github/release/`, the bundle in `app/build/outputs/bundle/playRelease/`. To sign releases, create `keystore.properties` in the project root (never commit it):
+The APK lands in `app/build/outputs/apk/github/release/`, the store APK in `app/build/outputs/apk/store/release/`, the bundle in `app/build/outputs/bundle/storeRelease/`. To sign releases, create `keystore.properties` in the project root (never commit it):
 
 ```
 storeFile=/path/to/bluepulse-release.jks
@@ -145,7 +146,7 @@ keyAlias=bluepulse
 keyPassword=…
 ```
 
-Without it, the release build is signed with the debug key. Keep the same release key for every update, or Android will refuse to install the new version over the old one. That includes in-app updates: Blue Pulse refuses an update signed with a different key. CI builds without the keystore secrets get a throwaway debug key, so don't publish those as releases.
+Without it, the release builds come out unsigned (`app-github-release-unsigned.apk`, `app-store-release-unsigned.apk`); F-Droid wants the unsigned store build. For a build to install yourself, use `./gradlew assembleGithubDebug` or `assembleStoreDebug`. Keep the same release key for every update, or Android will refuse to install the new version over the old one. That includes in-app updates: Blue Pulse refuses an update signed with a different key, so a `-test.apk` debug build from CI can't update a release install (and the updater ignores those files).
 
 ### Windows
 
@@ -160,12 +161,18 @@ This builds `dist\BluePulse\` (installed version), `dist\BluePulse-Portable.exe`
 
 ### GitHub Actions
 
-`.github/workflows/android.yml` runs the tests on every push. It builds `BluePulse-<version>.apk` with its `.sha256` file and the Play App Bundle. To publish an update, create a GitHub Release tagged `v<version>` (for example `v1.3.0`) and attach those two files; installed copies with updates turned on will offer it. Bump `versionCode` and `versionName` first. If these repository secrets exist, the APK is release-signed:
+`.github/workflows/android.yml` runs the tests on every push, builds `BluePulse-<version>.apk` (the GitHub build), and checks that the store build F-Droid makes has no Google Play services code and no updater. If these repository secrets exist, the APK is release-signed:
 
 - `BLUEPULSE_KEYSTORE_BASE64` — the `.jks` file, base64-encoded
 - `BLUEPULSE_KEYSTORE_PASSWORD`, `BLUEPULSE_KEY_ALIAS`, `BLUEPULSE_KEY_PASSWORD`
 
 `.github/workflows/windows.yml` builds the installer and the portable EXE on a Windows runner.
+
+`.github/workflows/release.yml` publishes a release when `versionName` in `app/build.gradle.kts` changes on `main`: it tags the commit `v<version>`, builds the APK (release-signed if the secrets above exist, otherwise a `-test.apk` debug build) and the Windows files, and attaches them all with a `SHA256SUMS.txt`. Installed GitHub builds with updates turned on then offer it; the updater checks the APK against `SHA256SUMS.txt`. Bump `versionCode` along with `versionName`.
+
+### F-Droid
+
+The Android app meets F-Droid's rules: it's GPL-3.0, uses only free libraries from Google's and Maven Central's repositories, has no Google Play services or tracking, and builds unsigned so F-Droid can sign it. The store text and icon are in `fastlane/metadata/android/en-US/`, and the build recipe is `store/fdroid/com.stpaulmesh.bluepulse.yml`. See `store/RELEASING.md` for releasing and for submitting to F-Droid.
 
 ## Project layout
 
@@ -195,7 +202,7 @@ shared/bluetooth_names.json  company, service and characteristic names used by b
 - Android 12+ asks for "Nearby devices". Allowing Location as well lets Android report beacons and trackers it otherwise hides, and lets Blue Pulse remember where favorites and trackers were seen. Android 11 and older need Location turned on to return any Bluetooth scan results.
 - Connection history and per-device volume rules work through Android's connect/disconnect broadcasts, so they keep working when Blue Pulse is closed.
 - Some device-manager actions (connect audio, unpair, battery, codec) use Android calls that not every phone allows apps to make. Blue Pulse tells you when a phone refuses and points you to Bluetooth settings.
-- The GitHub build only goes online if you turn on updates, and then only to github.com. The Play build has no internet permission at all.
+- The GitHub build only goes online if you turn on updates, and then only to github.com. The store build (F-Droid / Google Play) has no internet permission at all.
 - Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and none of your scan, location or device data ever leaves the phone.
 - Distance is a rough estimate from signal strength (assumes −59 dBm at 1 m). Walls, bodies and antennas change it a lot.
 - Tracker alerts are a helpful hint, not a guarantee: trackers that change their address often can slip past.

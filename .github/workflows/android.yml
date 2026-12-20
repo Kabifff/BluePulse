@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+  # The Release workflow uses this one to build the APK it publishes.
+  workflow_call:
 
 jobs:
   build:
@@ -35,25 +37,39 @@ jobs:
           BLUEPULSE_KEY_PASSWORD: ${{ secrets.BLUEPULSE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew test assembleGithubRelease bundlePlayRelease
-
-      # The in-app updater (GitHub build) looks for BluePulse-<version>.apk on the latest
-      # release and checks it against BluePulse-<version>.apk.sha256 when that file is attached.
-      - name: Name the APK and write its checksum
-        run: |
-          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
           mkdir -p dist
-          cp app/build/outputs/apk/github/release/app-github-release.apk "dist/BluePulse-$VERSION.apk"
-          (cd dist && sha256sum "BluePulse-$VERSION.apk" > "BluePulse-$VERSION.apk.sha256")
+          ./gradlew test assembleGithubRelease
+          if [ -f app/build/outputs/apk/github/release/app-github-release.apk ]; then
+            # The in-app updater (GitHub build) looks for BluePulse-<version>.apk on the latest
+            # release; the Release workflow adds SHA256SUMS.txt, which the updater checks.
+            cp app/build/outputs/apk/github/release/app-github-release.apk "dist/BluePulse-$version.apk"
+          else
+            # No signing key in the repo's secrets: the release build is unsigned, so also make a
+            # debug build that phones will install. The in-app updater skips "-test" APKs.
+            ./gradlew assembleGithubDebug
+            cp app/build/outputs/apk/github/debug/app-github-debug.apk "dist/BluePulse-$version-test.apk"
+          fi
+
+      - name: Check the build F-Droid makes
+        # F-Droid builds the store flavor: unsigned, with no updater, no Google Play services code
+        # and no encrypted dependency list (see store/fdroid/com.stpaulmesh.bluepulse.yml).
+        run: |
+          env -u BLUEPULSE_KEYSTORE_FILE ./gradlew assembleStoreRelease
+          apk=app/build/outputs/apk/store/release/app-store-release-unsigned.apk
+          dexdump="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)dexdump"
+          if "$dexdump" "$apk" | grep -E "Class descriptor *: 'Lcom/google/(android/gms|firebase)/"; then
+            echo "::error::The APK has Google Play services code in it."
+            exit 1
+          fi
+          if "$dexdump" "$apk" | grep -q "Class descriptor *: 'Lcom/stpaulmesh/bluepulse/update/GithubAppUpdater"; then
+            echo "::error::The store APK has the GitHub self-updater in it."
+            exit 1
+          fi
+          ls -la "$apk"
 
       - name: Upload APK (GitHub Releases build)
         uses: actions/upload-artifact@v4
         with:
           name: blue-pulse-android
-          path: dist/*
-
-      - name: Upload App Bundle (Google Play build)
-        uses: actions/upload-artifact@v4
-        with:
-          name: blue-pulse-play-bundle
-          path: app/build/outputs/bundle/playRelease/*.aab
+          path: dist/*.apk

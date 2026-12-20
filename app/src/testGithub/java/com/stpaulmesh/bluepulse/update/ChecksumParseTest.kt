@@ -31,4 +31,10 @@ class ChecksumParseTest {
         assertNull(GithubAppUpdater.parseChecksum("$b  other.exe\n$a  other2.zip\n", "BluePulse-1.3.0.apk"))
         assertNull(GithubAppUpdater.parseChecksum("not a checksum", "BluePulse-1.3.0.apk"))
     }
+
+    @Test
+    fun matchesTheWholeFileName() {
+        val sums = "$b  BluePulse-1.3.0.apk.old\n$a *BluePulse-1.3.0.apk\n"
+        assertEquals(a, GithubAppUpdater.parseChecksum(sums, "BluePulse-1.3.0.apk"))
+    }
 }

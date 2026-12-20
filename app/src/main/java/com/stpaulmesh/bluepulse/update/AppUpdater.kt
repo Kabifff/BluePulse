@@ -40,7 +40,7 @@ sealed interface UpdateState {
 
 /**
  * Checks for, downloads and installs new versions. Only the GitHub build has one; the Google
- * Play build gets updates from Play. Nothing here runs unless the user turns updates on.
+ * store build (F-Droid / Google Play) gets updates from the store. Nothing here runs unless the user turns updates on.
  */
 interface AppUpdater {
     val state: StateFlow<UpdateState>

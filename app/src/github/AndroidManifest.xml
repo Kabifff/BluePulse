@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GitHub (sideloaded) build only: the opt-in self-updater. The Play build has none of this. -->
+<!-- GitHub (sideloaded) build only: the opt-in self-updater. The store build has none of this. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Only used when the user turns on "Updates from GitHub" in Settings -->

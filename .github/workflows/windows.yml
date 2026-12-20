@@ -4,6 +4,8 @@ on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+  # The Release workflow uses this one to build the Windows files it publishes.
+  workflow_call:
 
 jobs:
   build:

@@ -11,7 +11,7 @@ package com.stpaulmesh.bluepulse.update
 
 import android.content.Context
 
-/** Google Play build: Play delivers updates, so there is no self-updater. */
+/** F-Droid / Google Play build: the store delivers updates, so there is no self-updater. */
 object UpdaterProvider {
     fun create(@Suppress("UNUSED_PARAMETER") context: Context): AppUpdater? = null
 }
