@@ -44,11 +44,13 @@ fun SettingsScreen(
     autoReconnect: Boolean,
     alertFavorites: Boolean,
     alertNewDevices: Boolean,
+    alertLeftBehind: Boolean,
     onThemeMode: (ThemeMode) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
     onAutoReconnect: (Boolean) -> Unit,
     onAlertFavorites: (Boolean) -> Unit,
     onAlertNewDevices: (Boolean) -> Unit,
+    onAlertLeftBehind: (Boolean) -> Unit,
     onOpenPaired: () -> Unit,
     bottomBar: @Composable () -> Unit
 ) {
@@ -98,6 +100,12 @@ fun SettingsScreen(
                         subtitle = "Notify when a favorite comes back in range",
                         checked = alertFavorites,
                         onChange = onAlertFavorites
+                    )
+                    SettingSwitch(
+                        title = "Left-behind warning",
+                        subtitle = "While scanning, warn if a favorite drops out of range for 2 minutes",
+                        checked = alertLeftBehind,
+                        onChange = onAlertLeftBehind
                     )
                     SettingSwitch(
                         title = "Every new device",

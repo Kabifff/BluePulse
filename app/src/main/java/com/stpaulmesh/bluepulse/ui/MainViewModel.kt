@@ -19,15 +19,25 @@ import com.stpaulmesh.bluepulse.BluePulseApp
 import com.stpaulmesh.bluepulse.advertiser.BeaconConfig
 import com.stpaulmesh.bluepulse.advertiser.VirtualPeripheralSimulator
 import com.stpaulmesh.bluepulse.audio.SignalAudioRadarGenerator
+import com.stpaulmesh.bluepulse.data.AdapterFact
+import com.stpaulmesh.bluepulse.data.AdapterInfo
+import com.stpaulmesh.bluepulse.data.AudioRule
+import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
+import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
+import com.stpaulmesh.bluepulse.data.Macro
+import com.stpaulmesh.bluepulse.data.PairedDeviceInfo
+import com.stpaulmesh.bluepulse.data.PairedDeviceManager
 import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.data.ScanManager
 import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
+import com.stpaulmesh.bluepulse.data.TrackerSoundPlayer
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
+import com.stpaulmesh.bluepulse.hid.HidDeviceController
 import com.stpaulmesh.bluepulse.service.BleBackgroundService
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +45,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import java.io.File
 
 data class UiState(
@@ -56,6 +67,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val audio = SignalAudioRadarGenerator()
     private val exporter = ScanDataCsvExporter(app)
     val gatt = GattInspectorRepository(app)
+    val classicSerial = ClassicSerialRepository()
+    val hid = HidDeviceController(app)
+    val pairedManager = PairedDeviceManager(app)
+    private val trackerSound = TrackerSoundPlayer(app)
+    private val connectionStore = (app as BluePulseApp).connectionHistory
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
     val dynamicColor: StateFlow<Boolean> = settings.dynamicColor
@@ -63,6 +79,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val alertNewDevices: StateFlow<Boolean> = settings.alertNewDevices
     val favorites: StateFlow<Map<String, Favorite>> = settings.favorites
     val trackerHistory: StateFlow<List<TrackerHistoryEntry>> = ScanManager.trackerHistory.history
+    val alertLeftBehind: StateFlow<Boolean> = settings.alertLeftBehind
+    val macros: StateFlow<List<Macro>> = settings.macros
+    val audioRules: StateFlow<Map<String, AudioRule>> = settings.audioRules
+    val pairedDevices: StateFlow<List<PairedDeviceInfo>> = pairedManager.devices
+    val connectionEvents: StateFlow<List<ConnectionEvent>> = connectionStore.events
+
+    private val _toolMessage = MutableStateFlow<String?>(null)
+    /** One-shot messages from the tools (tracker sound, device manager); the UI shows and clears them. */
+    val toolMessage: StateFlow<String?> = _toolMessage
+    fun consumeToolMessage() { _toolMessage.value = null }
 
     val uiState: StateFlow<UiState> = combine(ScanManager.state, settings.autoReconnect) { s, reconnect ->
         UiState(
@@ -108,18 +134,54 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun pair(address: String): Boolean =
         runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address)?.createBond() == true }.getOrDefault(false)
 
-    @SuppressLint("MissingPermission")
-    fun pairedDevices(): List<PairedDevice> = runCatching {
-        ScanManager.bluetoothAdapter?.bondedDevices.orEmpty().map {
-            PairedDevice(it.name ?: "Unnamed device", it.address, deviceTypeLabel(it.type))
-        }.sortedBy { it.name.lowercase() }
-    }.getOrDefault(emptyList())
+    // Device manager
+    fun openDeviceManager() = pairedManager.open()
+    fun refreshPaired() = pairedManager.refresh()
+    fun setAudioConnected(address: String, connect: Boolean) {
+        val ok = pairedManager.setAudioConnected(address, connect)
+        _toolMessage.value = when {
+            !ok -> "This phone doesn't let apps ${if (connect) "connect" else "disconnect"} audio directly. Use Bluetooth settings."
+            connect -> "Connecting…"
+            else -> "Disconnecting…"
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(2_500)
+            pairedManager.refresh()
+        }
+    }
+    fun unpair(address: String) {
+        _toolMessage.value = if (pairedManager.unpair(address)) "Pairing removed." else "This phone doesn't let apps remove pairings. Use Bluetooth settings."
+    }
+    fun setAudioRule(address: String, rule: AudioRule?) = settings.setAudioRule(address, rule)
+
+    /** The current media volume as a percentage, for "remember this volume". */
+    fun currentMediaVolumePercent(): Int {
+        val audio = app.getSystemService(android.media.AudioManager::class.java) ?: return 50
+        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100 / max
+    }
+
+    // Connection history
+    fun clearConnectionHistory() = connectionStore.clear()
+
+    // Adapter info
+    fun adapterFacts(): List<AdapterFact> = AdapterInfo.read(app)
+
+    // Tracker sound
+    fun playTrackerSound(address: String) {
+        _toolMessage.value = "Connecting to the tracker…"
+        viewModelScope.launch { _toolMessage.value = trackerSound.playSound(address) }
+    }
+
+    // Terminal macros
+    fun setMacro(index: Int, macro: Macro?) = settings.setMacro(index, macro)
 
     // Settings
     fun setThemeMode(mode: ThemeMode) = settings.setThemeMode(mode)
     fun setDynamicColor(enabled: Boolean) = settings.setDynamicColor(enabled)
     fun setAlertFavorites(enabled: Boolean) = settings.setAlertFavorites(enabled)
     fun setAlertNewDevices(enabled: Boolean) = settings.setAlertNewDevices(enabled)
+    fun setAlertLeftBehind(enabled: Boolean) = settings.setAlertLeftBehind(enabled)
 
     // GATT
     fun connectGatt(address: String) {
@@ -157,6 +219,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         gatt.disconnect()
+        classicSerial.disconnect()
+        hid.stop()
+        pairedManager.close()
         beacon.stopAdvertising()
         audio.stopTone()
         super.onCleared()

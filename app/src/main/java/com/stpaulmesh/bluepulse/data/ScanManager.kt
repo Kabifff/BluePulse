@@ -59,6 +59,7 @@ object ScanManager {
     private const val HISTORY_MS = 2 * 60_000L
     private const val WIDGET_MIN_INTERVAL_MS = 15_000L
     private const val FAVORITE_ABSENT_MS = 2 * 60_000L
+    private const val LEFT_BEHIND_MS = 2 * 60_000L
 
     private lateinit var appContext: Context
     private lateinit var settings: SettingsStore
@@ -77,6 +78,9 @@ object ScanManager {
     private val trackerHistoryLastWrite = HashMap<String, Long>()
     private val favoriteLastWrite = HashMap<String, Long>()
     private val sessionSeen = HashSet<String>()
+    /** Favorites heard during this scan session, and when — for the "left behind" alert. */
+    private val favoritePresence = ConcurrentHashMap<String, Long>()
+    private val leftBehindNotified = ConcurrentHashMap.newKeySet<String>()
 
     private var scanJob: Job? = null
     private var tickerJob: Job? = null
@@ -105,6 +109,8 @@ object ScanManager {
     fun start() {
         if (scanJob?.isActive == true) return
         tickerJob?.cancel()
+        favoritePresence.clear()
+        leftBehindNotified.clear()
         _state.update { it.copy(isScanning = true, error = null) }
         scanJob = scope.launch {
             BleScannerRepository(bluetoothAdapter).startScan()
@@ -213,6 +219,8 @@ object ScanManager {
         val previous = records[address]
         val fav = settings.favorite(address)
         if (fav != null) {
+            favoritePresence[address] = now
+            leftBehindNotified.remove(address)
             val absentFor = now - (previous?.lastSeenMs ?: fav.lastSeenMs)
             if (settings.alertFavorites.value && (previous == null || absentFor > FAVORITE_ABSENT_MS) && absentFor > FAVORITE_ABSENT_MS) {
                 AlertNotifier.favoriteNearby(appContext, fav.nickname ?: name ?: address, address)
@@ -341,6 +349,23 @@ object ScanManager {
         else -> "Other"
     }
 
+    // ---------------------------------------------------------------- separation alert
+
+    /** Warns once when a favorite that was with you during this scan goes quiet for a while. */
+    private fun checkLeftBehind(now: Long) {
+        if (!settings.alertLeftBehind.value) return
+        favoritePresence.forEach { (address, lastHeard) ->
+            if (now - lastHeard < LEFT_BEHIND_MS || address in leftBehindNotified) return@forEach
+            val fav = settings.favorite(address)
+            if (fav == null) {
+                favoritePresence.remove(address)
+                return@forEach
+            }
+            leftBehindNotified.add(address)
+            AlertNotifier.leftBehind(appContext, fav.nickname ?: address, address, fav.lat, fav.lon)
+        }
+    }
+
     // ---------------------------------------------------------------- publishing
 
     private fun publish() {
@@ -367,6 +392,7 @@ object ScanManager {
         }
 
         if (_state.value.isScanning) {
+            checkLeftBehind(now)
             val key = "${report.level}:${report.deviceCount}"
             if (key != lastWidgetKey && now - lastWidgetPush >= WIDGET_MIN_INTERVAL_MS) {
                 lastWidgetKey = key

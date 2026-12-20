@@ -25,7 +25,7 @@ import com.stpaulmesh.bluepulse.MainActivity
 import com.stpaulmesh.bluepulse.R
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 
-/** Tracker warnings, "your favorite is nearby" and "new device detected" notifications. */
+/** Tracker warnings, "your favorite is nearby", "left behind" and "new device detected" notifications. */
 object AlertNotifier {
     private const val TRACKER_CHANNEL = "BluePulseTrackerAlerts"
     private const val DEVICE_CHANNEL = "BluePulseDeviceAlerts"
@@ -82,6 +82,31 @@ object AlertNotifier {
             .setAutoCancel(true)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(("fav$address").hashCode(), notification) }
+    }
+
+    @SuppressLint("MissingPermission") // checked by canNotify()
+    fun leftBehind(context: Context, name: String, address: String, lat: Double?, lon: Double?) {
+        if (!canNotify(context)) return
+        ensureChannels(context)
+        val tap = if (lat != null && lon != null) {
+            PendingIntent.getActivity(
+                context, ("left$address").hashCode(),
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$lat,$lon?q=$lat,$lon(${android.net.Uri.encode(name)})")),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        } else openApp(context, 5)
+        val notification = NotificationCompat.Builder(context, TRACKER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pulse)
+            .setContentTitle("Did you leave $name behind?")
+            .setContentText(
+                if (lat != null) "Out of range for 2 minutes. Tap to see where it was last heard."
+                else "$address has been out of range for 2 minutes."
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(("left$address").hashCode(), notification) }
     }
 
     @SuppressLint("MissingPermission") // checked by canNotify()

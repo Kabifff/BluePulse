@@ -23,8 +23,8 @@ android {
         applicationId = "com.stpaulmesh.bluepulse"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     val storePath = signingValue("storeFile", "BLUEPULSE_KEYSTORE_FILE")

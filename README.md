@@ -2,7 +2,7 @@
 
 **2.4 GHz Spectrum & Bluetooth Diagnostic Tool** for Android and Windows.
 
-Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.4 GHz band is, finds lost devices with a direction pointer, decodes beacons and raw advertising packets, talks to GATT services and serial-over-BLE devices, and warns you about item trackers that seem to be following you.
+Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.4 GHz band is, finds lost devices with a direction pointer, decodes beacons and raw advertising packets, talks to GATT services and serial devices, and warns you about item trackers that seem to be following you. On Android it also manages your paired devices and their audio, keeps a connection history, and turns the phone into a Bluetooth keyboard and remote.
 
 Copyright © 2026 Christopher Ferguson — free software under the [GNU GPL v3.0 or later](LICENSE).
 
@@ -32,6 +32,7 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Favorites with your own names ("Car keys") | ✓ | ✓ |
 | Last-seen time and location of favorites, open in Maps | ✓ | |
 | Alert when a favorite comes back in range, or when any new device appears | ✓ | ✓ |
+| "Left behind" alert when a favorite drops out of range while scanning | ✓ | |
 
 ### Scanning
 
@@ -58,6 +59,7 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | One-tap manual tracker scan | ✓ | ✓ (Trackers-only filter) |
 | "Following you" alert: seen for ~10 minutes, or at 3 different places | ✓ | |
 | Tracker history saved on the device, with places to open in Maps | ✓ | |
+| Play a sound on a tracker so you can find it (when the tracker allows it) | ✓ | |
 
 ### Connecting (GATT)
 
@@ -69,9 +71,33 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Device summary read automatically (maker, model, firmware, battery, low-battery warning) | ✓ | ✓ |
 | Larger MTU negotiated automatically | ✓ | (Windows decides) |
 | Serial terminal for Nordic UART, HM-10 and Microchip UART devices | ✓ | ✓ |
+| Classic Bluetooth serial terminal (SPP) for HC-05/06, ESP32, OBD-II | ✓ | |
+| Terminal macros (6 buttons, auto-repeat), hex send/view, timestamps, echo, share log | ✓ | |
 | Serial plotter (graphs numbers the device sends) | ✓ | |
 | Pair (bond) a device, list paired devices | ✓ | |
 | Auto-reconnect if the link drops | ✓ | |
+
+### Paired devices and audio (Android)
+
+| | Android | Windows |
+|---|:-:|:-:|
+| Paired devices with live connection state, connected profiles and battery % | ✓ | |
+| Audio codec in use (SBC, AAC, aptX, LDAC, LC3…) with sample rate and bit depth | ✓ | |
+| Connect / disconnect audio, unpair (where the phone allows it) | ✓ | |
+| Per-device media volume and "press play" when a device connects, even with the app closed | ✓ | |
+| Connection history: when each device connected or dropped, and where it last disconnected | ✓ | |
+
+### Tools (Android)
+
+| | Android | Windows |
+|---|:-:|:-:|
+| Phone as Bluetooth keyboard, touchpad, media remote and slide clicker (Android 9+) | ✓ | |
+| Send any file over Bluetooth; share Blue Pulse's installer over Bluetooth | ✓ | |
+| Make the phone discoverable | ✓ | |
+| Bluetooth chip info: Bluetooth 5 PHYs, extended advertising, LE Audio / Auracast, estimated version | ✓ | |
+| Quick Settings tile to start or stop monitoring | ✓ | |
+
+See [docs/BLUETOOTH_APP_RESEARCH.md](docs/BLUETOOTH_APP_RESEARCH.md) for the 50 apps these features came from.
 
 ### Broadcasting (Android)
 
@@ -127,11 +153,12 @@ This builds `dist\BluePulse\` (installed version), `dist\BluePulse-Portable.exe`
 ```
 app/                         Android app (Kotlin + Jetpack Compose)
   src/main/java/com/stpaulmesh/bluepulse/
-    data/        scanner, GATT client, favorites, tracker history
+    data/        scanner, GATT client, SPP serial, paired devices, favorites, tracker and connection history
     domain/      interference analyzer, direction finder, tracker detector, names
     decoder/     advertising packets, beacons, GATT values
     advertiser/  virtual peripheral and beacon broadcaster
-    service/     foreground scan service, alerts
+    hid/         phone-as-keyboard/mouse (HID device profile)
+    service/     foreground scan service, alerts, connection receiver, Quick Settings tile
     audio/       audio finder tone
     export/      CSV export
     widget/      home-screen widget
@@ -147,6 +174,8 @@ shared/bluetooth_names.json  company, service and characteristic names used by b
 ## Notes
 
 - Android 12+ asks for "Nearby devices". Allowing Location as well lets Android report beacons and trackers it otherwise hides, and lets Blue Pulse remember where favorites and trackers were seen. Android 11 and older need Location turned on to return any Bluetooth scan results.
+- Connection history and per-device volume rules work through Android's connect/disconnect broadcasts, so they keep working when Blue Pulse is closed.
+- Some device-manager actions (connect audio, unpair, battery, codec) use Android calls that not every phone allows apps to make. Blue Pulse tells you when a phone refuses and points you to Bluetooth settings.
 - Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and nothing leaves your device.
 - Distance is a rough estimate from signal strength (assumes −59 dBm at 1 m). Walls, bodies and antennas change it a lot.
 - Tracker alerts are a helpful hint, not a guarantee: trackers that change their address often can slip past.

@@ -17,6 +17,7 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -59,9 +60,14 @@ class MainActivity : ComponentActivity() {
         if (ScanManager.bluetoothAdapter?.isEnabled == true) action?.invoke() else toast("Bluetooth is still off.")
     }
 
+    private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sendOverBluetooth(uri, contentResolver.getType(uri) ?: "*/*")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleIntent(intent)
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val dynamicColor by viewModel.dynamicColor.collectAsStateWithLifecycle()
@@ -71,9 +77,30 @@ class MainActivity : ComponentActivity() {
                     withBluetooth = ::withBluetooth,
                     onExportCsv = ::exportAndShare,
                     onOpenMap = ::openMap,
-                    onMessage = ::toast
+                    onMessage = ::toast,
+                    onShareText = ::shareText,
+                    onSendFile = { runCatching { pickFileLauncher.launch(arrayOf("*/*")) }.onFailure { toast("No file picker found.") } },
+                    onShareApp = ::shareApp,
+                    onMakeDiscoverable = ::makeDiscoverable,
+                    onOpenBluetoothSettings = {
+                        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                            .onFailure { toast("Couldn't open Bluetooth settings.") }
+                    }
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** The Quick Settings tile opens the app this way when it can't start scanning by itself. */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == ACTION_START_SCAN) {
+            intent.action = null
+            withBluetooth { viewModel.startScanning() }
         }
     }
 
@@ -139,6 +166,56 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, "Share scan log"))
     }
 
+    private fun shareText(subject: String, text: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, subject)
+            .putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(Intent.createChooser(send, subject))
+    }
+
+    /**
+     * Hands a file to Android's own Bluetooth sharing (Object Push). Phones without the stock
+     * Bluetooth share target get the normal share sheet instead.
+     */
+    private fun sendOverBluetooth(uri: Uri, mime: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val bluetoothTarget = packageManager.queryIntentActivities(send, 0)
+            .firstOrNull { it.activityInfo.packageName.contains("bluetooth", ignoreCase = true) }
+        if (bluetoothTarget != null) {
+            send.setClassName(bluetoothTarget.activityInfo.packageName, bluetoothTarget.activityInfo.name)
+            runCatching { startActivity(send) }.onFailure {
+                send.component = null
+                startActivity(Intent.createChooser(send, "Send via Bluetooth"))
+            }
+        } else {
+            startActivity(Intent.createChooser(send, "Send via Bluetooth"))
+        }
+    }
+
+    /** Copies this app's installer to a shareable place and sends it over Bluetooth. */
+    private fun shareApp() {
+        val apk = runCatching {
+            val dir = File(cacheDir, "shared").apply { mkdirs() }
+            val out = File(dir, "BluePulse-${BuildConfig.VERSION_NAME}.apk")
+            File(applicationInfo.sourceDir).copyTo(out, overwrite = true)
+        }.getOrNull()
+        if (apk == null) {
+            toast("Couldn't prepare the installer.")
+            return
+        }
+        sendOverBluetooth(FileProvider.getUriForFile(this, "$packageName.files", apk), "application/vnd.android.package-archive")
+    }
+
+    private fun makeDiscoverable() {
+        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+            .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120)
+        runCatching { startActivity(intent) }.onFailure { toast("Couldn't make the phone discoverable.") }
+    }
+
     private fun openMap(lat: Double, lon: Double, label: String) {
         val uri = Uri.parse("geo:$lat,$lon?q=$lat,$lon(${Uri.encode(label)})")
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
@@ -146,4 +223,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    companion object {
+        const val ACTION_START_SCAN = "com.stpaulmesh.bluepulse.action.START_SCAN"
+    }
 }

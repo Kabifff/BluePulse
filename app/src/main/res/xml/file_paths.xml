@@ -2,4 +2,5 @@
 <paths>
     <external-files-path name="exports" path="Documents/" />
     <files-path name="internal_exports" path="." />
+    <cache-path name="shared" path="shared/" />
 </paths>

@@ -9,7 +9,6 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
-import android.bluetooth.BluetoothDevice
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -164,41 +163,4 @@ fun TrackersScreen(
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
         )
     }
-}
-
-data class PairedDevice(val name: String, val address: String, val type: String)
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PairedDevicesScreen(devices: List<PairedDevice>, onBack: () -> Unit, onOpen: (String) -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Paired devices") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } }
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (devices.isEmpty()) item { Text("No paired devices, or Bluetooth permission not granted yet.") }
-            items(devices, key = { it.address }) { d ->
-                Card(Modifier.fillMaxWidth().clickable { onOpen(d.address) }) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(d.name, style = MaterialTheme.typography.titleSmall)
-                        Text("${d.address} • ${d.type}", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
-}
-
-fun deviceTypeLabel(type: Int): String = when (type) {
-    BluetoothDevice.DEVICE_TYPE_LE -> "Bluetooth LE"
-    BluetoothDevice.DEVICE_TYPE_CLASSIC -> "Classic"
-    BluetoothDevice.DEVICE_TYPE_DUAL -> "Dual mode"
-    else -> "Unknown type"
 }
