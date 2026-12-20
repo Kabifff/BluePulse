@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
+import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
 import java.text.DateFormat
 import java.util.Date
@@ -59,6 +60,8 @@ fun TrackersScreen(
     isScanning: Boolean,
     onStartScanning: () -> Unit,
     onOpenDevice: (String) -> Unit,
+    onFind: (String) -> Unit,
+    onRing: (String) -> Unit,
     onOpenMap: (Double, Double, String) -> Unit,
     onClearHistory: () -> Unit,
     bottomBar: @Composable () -> Unit
@@ -114,7 +117,12 @@ fun TrackersScreen(
                             if (d.possibleFollower) Badge("Following you?", TrackerAccent)
                         }
                         Text("${d.address} • ${d.rssi} dBm • ~${d.estimatedDistanceMeters} m", style = MaterialTheme.typography.bodySmall)
-                        Text("Tap to open, then use Find to locate it.", style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onFind(d.address) }) { Text("Find (arrow)") }
+                            if (d.isConnectable || d.trackerType == TrackerType.TILE) {
+                                OutlinedButton(onClick = { onRing(d.address) }) { Text("Ring") }
+                            }
+                        }
                     }
                 }
             }

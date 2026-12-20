@@ -57,6 +57,8 @@ fun BluePulseRoot(
     /** Where the device manager returns to (it opens from Scan, Settings and Tools). */
     var managerBack by rememberSaveable { mutableStateOf("tools") }
     var historyBack by rememberSaveable { mutableStateOf("tools") }
+    /** Where the finder returns to: the device page, or the Trackers tab. */
+    var finderBack by rememberSaveable { mutableStateOf<String?>(null) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val macros by viewModel.macros.collectAsStateWithLifecycle()
@@ -108,7 +110,7 @@ fun BluePulseRoot(
                         if (!viewModel.pair(address)) onMessage("Android didn't start pairing. Try from Bluetooth settings.")
                     }
                 },
-                onFind = { route = "finder:$address" },
+                onFind = { finderBack = "device:$address"; route = "finder:$address" },
                 onInspectGatt = {
                     withBluetooth {
                         viewModel.connectGatt(address)
@@ -122,17 +124,27 @@ fun BluePulseRoot(
 
         route.startsWith("finder:") -> {
             val address = route.removePrefix("finder:")
-            BackHandler { route = "device:$address" }
+            val device = state.devices.firstOrNull { it.address == address }
+            val leave = { route = finderBack ?: "device:$address" }
+            BackHandler { leave() }
             FinderScreen(
                 address = address,
-                device = state.devices.firstOrNull { it.address == address },
+                device = device,
                 favorite = favorites[address],
                 isScanning = state.isScanning,
                 onStartScanning = startScan,
-                onBack = { route = "device:$address" },
+                onBack = leave,
                 playTone = viewModel::playTone,
                 stopTone = viewModel::stopTone,
-                onOpenMap = onOpenMap
+                onOpenMap = onOpenMap,
+                devices = state.devices,
+                onRing = if (device?.trackerType?.isTracker == true) {
+                    { withBluetooth { viewModel.playTrackerSound(address) } }
+                } else null,
+                onFollowNewAddress = { next ->
+                    if (finderBack?.startsWith("device:") == true) finderBack = "device:$next"
+                    route = "finder:$next"
+                }
             )
         }
 
@@ -303,6 +315,8 @@ fun BluePulseRoot(
                 isScanning = state.isScanning,
                 onStartScanning = startScan,
                 onOpenDevice = { route = "device:$it" },
+                onFind = { finderBack = "trackers"; route = "finder:$it" },
+                onRing = { withBluetooth { viewModel.playTrackerSound(it) } },
                 onOpenMap = onOpenMap,
                 onClearHistory = viewModel::clearTrackerHistory,
                 bottomBar = bottomBar

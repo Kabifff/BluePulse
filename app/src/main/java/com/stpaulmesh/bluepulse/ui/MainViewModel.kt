@@ -72,6 +72,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val pairedManager = PairedDeviceManager(app)
     private val trackerSound = TrackerSoundPlayer(app)
     private val connectionStore = (app as BluePulseApp).connectionHistory
+    @Volatile private var ringing = false
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
     val dynamicColor: StateFlow<Boolean> = settings.dynamicColor
@@ -169,8 +170,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // Tracker sound
     fun playTrackerSound(address: String) {
+        if (ringing) return
         _toolMessage.value = "Connecting to the tracker…"
-        viewModelScope.launch { _toolMessage.value = trackerSound.playSound(address) }
+        val type = uiState.value.devices.firstOrNull { it.address == address }?.trackerType
+            ?: com.stpaulmesh.bluepulse.domain.TrackerType.UNKNOWN_TRACKER
+        ringing = true
+        viewModelScope.launch {
+            try {
+                _toolMessage.value = trackerSound.playSound(address, type)
+            } finally {
+                ringing = false
+            }
+        }
     }
 
     // Terminal macros

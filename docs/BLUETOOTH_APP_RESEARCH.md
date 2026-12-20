@@ -40,7 +40,7 @@ No one publishes a ranked "top 50" of Bluetooth utilities, so this is a curated 
 | 23 | AirGuard (TU Darmstadt) | Trackers | Detects AirTag, SmartTag, Tile; alerts after 3 places; plays a sound on the tracker | Had (detection, follow alert, history). **Added**: play sound on tracker |
 | 24 | Tracker Detect (Apple) | Trackers | Manual scan for Find My trackers, play sound | Had (manual scan). **Added**: play sound |
 | 25 | SmartThings Find (Samsung) | Trackers | Find Galaxy devices and SmartTags through Samsung's network | Not added (needs Samsung account and network) |
-| 26 | Tile | Trackers | Ring a Tile, crowd-sourced location | Not added (needs Tile's network) |
+| 26 | Tile | Trackers | Ring a Tile, crowd-sourced location | **Added**: find a Tile with the direction arrow and audio finder, and try the industry "play sound" command. Not added: owner ringing and crowd-sourced location (need Tile's account and servers) |
 | 27 | Google Find Hub (Find My Device) | Trackers | Crowd-sourced finding, unknown-tracker alerts | Not added (needs Google's network) |
 | 28 | Wunderfind | Finder | Warmer/colder distance score, radar | Had (finder, radar, direction pointer, audio) |
 | 29 | Bluetooth Tools: Pair & Find | Finder / manager | Pair, scan, find | Had |
@@ -96,6 +96,10 @@ Small "info" apps (Bluetooth version checkers, BLE capability checkers) are spre
 - **Codec switching**: Android exposes this only to system apps. Blue Pulse shows the codec but doesn't change it.
 - **Tilt-to-move mouse, call volume per device, battery history graph**: lower value; could come later.
 - **Windows app**: these features are Android-only for now. Most of them (HID device, A2DP control, system connection events) have no direct equivalent in the Windows Bluetooth APIs that the desktop app uses.
+
+## Tile ringing
+
+Tile's own ring command is authenticated with a per-tag key that lives in the owner's Tile account ([node-tile](https://www.npmjs.com/package/node-tile), [Kumar et al., USENIX Security 2026](https://arxiv.org/abs/2510.00350v1)). A phone that isn't the owner's can't produce it, and getting it would mean asking for the user's Tile login. Blue Pulse doesn't do that. It sends the non-owner "play sound" command from the Apple/Google unwanted-tracker specification (DULT) instead. Trackers that implement the spec accept it, and the app says so when a Tile doesn't. Either way, the direction arrow, warmer/colder indicator and audio finder lead you to the Tile.
 
 ## Platform caveats (shown in the app too)
 

@@ -17,6 +17,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
+import com.stpaulmesh.bluepulse.domain.TrackerType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -46,7 +47,7 @@ class TrackerSoundPlayer(private val context: Context) {
 
     /** Returns a short message for the user describing what happened. */
     @SuppressLint("MissingPermission")
-    suspend fun playSound(address: String): String {
+    suspend fun playSound(address: String, type: TrackerType = TrackerType.UNKNOWN_TRACKER): String {
         val device = runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address) }.getOrNull()
             ?: return "Device not available."
         val connected = CompletableDeferred<Boolean>()
@@ -71,7 +72,10 @@ class TrackerSoundPlayer(private val context: Context) {
         val gatt = runCatching { device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
             ?: return "Couldn't connect."
         try {
-            if (withTimeoutOrNull(10_000) { connected.await() } != true) return "The tracker didn't accept a connection."
+            if (withTimeoutOrNull(10_000) { connected.await() } != true) {
+                return if (type == TrackerType.TILE) "The Tile didn't accept a connection (it may be connected to its owner's phone). Use the arrow to find it."
+                else "The tracker didn't accept a connection."
+            }
             gatt.discoverServices()
             if (withTimeoutOrNull(10_000) { discovered.await() } != true) return "Couldn't read the tracker's services."
             for (t in targets) {
@@ -89,7 +93,11 @@ class TrackerSoundPlayer(private val context: Context) {
                     return "Sound requested. Listen for the tracker."
                 }
             }
-            return "This tracker doesn't offer a sound command right now (most only beep when away from their owner)."
+            return if (type == TrackerType.TILE) {
+                "This Tile didn't accept the sound command. Tiles only ring for their owner's account — use the arrow and the audio finder to walk to it."
+            } else {
+                "This tracker doesn't offer a sound command right now (most only beep when away from their owner)."
+            }
         } finally {
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }

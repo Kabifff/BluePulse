@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +69,9 @@ import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.DirectionConfidence
 import com.stpaulmesh.bluepulse.domain.DirectionEstimator
 import com.stpaulmesh.bluepulse.domain.DirectionFix
+import com.stpaulmesh.bluepulse.domain.HandoffCandidate
+import com.stpaulmesh.bluepulse.domain.TrackerHandoff
+import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.domain.SignalTrend
 import com.stpaulmesh.bluepulse.domain.Trend
 import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
@@ -93,7 +97,12 @@ fun FinderScreen(
     onBack: () -> Unit,
     playTone: (Int) -> Unit,
     stopTone: () -> Unit,
-    onOpenMap: (Double, Double, String) -> Unit
+    onOpenMap: (Double, Double, String) -> Unit,
+    /** Everything the scanner hears, so the finder can follow a tracker that changes its address. */
+    devices: List<DeviceRecord> = emptyList(),
+    /** Asks a tracker to play a sound; null when [device] isn't a tracker. */
+    onRing: (() -> Unit)? = null,
+    onFollowNewAddress: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val sensor = remember { HeadingSensor(context) }
@@ -110,6 +119,14 @@ fun FinderScreen(
     var audioOn by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     val history = remember { mutableStateListOf<RssiPoint>().apply { addAll(ScanManager.rssiHistory(address)) } }
+    var lastHeardMs by remember { mutableStateOf(device?.lastSeenMs ?: System.currentTimeMillis()) }
+    var handoffNote by remember { mutableStateOf<String?>(null) }
+    // The tracker type outlives the old address's record, which the scanner forgets after a minute.
+    var trackerType by remember { mutableStateOf(device?.trackerType ?: TrackerType.STANDARD_BLE) }
+    LaunchedEffect(device?.trackerType) { device?.trackerType?.let { if (it.isTracker) trackerType = it } }
+    val latestDevices by rememberUpdatedState(devices)
+    val latestAddress by rememberUpdatedState(address)
+    val latestFollow by rememberUpdatedState(onFollowNewAddress)
 
     // Sensors on while this screen is visible; keep portrait so the arrow matches the screen.
     DisposableEffect(Unit) {
@@ -127,6 +144,7 @@ fun FinderScreen(
     LaunchedEffect(address) {
         ScanManager.samples.filter { it.address == address }.collect { s ->
             latestRssi = s.rssi
+            lastHeardMs = s.timeMs
             trend.add(s.timeMs, s.rssi)
             history.add(s)
             while (history.size > 600) history.removeAt(0)
@@ -143,6 +161,27 @@ fun FinderScreen(
             trendNow = trend.trend(System.currentTimeMillis())
             tick++
             delay(500)
+        }
+    }
+    // Follow a tracker that switches to a new Bluetooth address.
+    LaunchedEffect(trackerType) {
+        if (!trackerType.isTracker) return@LaunchedEffect
+        while (true) {
+            delay(1_000)
+            val now = System.currentTimeMillis()
+            val next = TrackerHandoff.findNewAddress(
+                targetAddress = latestAddress,
+                targetType = trackerType,
+                targetLastHeardMs = lastHeardMs,
+                targetLastRssi = latestRssi ?: -80,
+                devices = latestDevices.map { HandoffCandidate(it.address, it.trackerType, it.firstSeenMs, it.lastSeenMs, it.rssi) },
+                nowMs = now
+            )
+            if (next != null) {
+                handoffNote = "The tracker changed its Bluetooth address (trackers do this for privacy). Now following $next."
+                lastHeardMs = now
+                latestFollow(next)
+            }
         }
     }
     LaunchedEffect(audioOn) {
@@ -175,6 +214,31 @@ fun FinderScreen(
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Scanning is off.", Modifier.weight(1f))
                         Button(onClick = onStartScanning) { Text("Start Monitor") }
+                    }
+                }
+            }
+
+            if (trackerType.isTracker) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(trackerType.label, style = MaterialTheme.typography.titleMedium)
+                        val silentFor = (System.currentTimeMillis() + tick * 0L - lastHeardMs) / 1000
+                        if (silentFor >= 5) {
+                            Text(
+                                "Not heard for $silentFor s — it may be out of range or changing its address.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LevelHigh
+                            )
+                        }
+                        handoffNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                        if (onRing != null) {
+                            Button(onClick = onRing, modifier = Modifier.padding(top = 8.dp)) { Text("Ring tracker") }
+                            Text(
+                                ringHint(trackerType),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -277,6 +341,14 @@ fun FinderScreen(
             }
         }
     }
+}
+
+private fun ringHint(type: TrackerType): String = when (type) {
+    TrackerType.TILE ->
+        "Tiles only ring for their owner's Tile account. Blue Pulse sends the industry \"play sound\" command, " +
+            "which some trackers accept. If yours stays quiet, follow the arrow and the audio finder. " +
+            "If it's your own Tile, you can also ring it from the Tile app."
+    else -> "Most trackers only ring when they're away from their owner. If it stays quiet, follow the arrow."
 }
 
 private fun directionHint(fix: DirectionFix?, heading: Float?, sweeping: Boolean): String {

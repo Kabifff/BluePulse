@@ -60,6 +60,8 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | "Following you" alert: seen for ~10 minutes, or at 3 different places | ✓ | |
 | Tracker history saved on the device, with places to open in Maps | ✓ | |
 | Play a sound on a tracker so you can find it (when the tracker allows it) | ✓ | |
+| Find (direction arrow) and Ring buttons on every tracker in the Trackers tab | ✓ | |
+| Finder keeps following a tracker when it changes its Bluetooth address | ✓ | |
 
 ### Connecting (GATT)
 
@@ -106,6 +108,12 @@ Turn the phone into a test device: a connectable peripheral, or an iBeacon, AltB
 ## How the direction pointer works
 
 Phones can't measure the angle a Bluetooth signal arrives from, but your body can help. Held against your chest, the phone hears a device a few dB weaker when you face away from it, because your body is in the way. This is the "body fade" trick radio fox hunters use. Tap **Start sweep** and turn slowly in a full circle. Blue Pulse records the signal for every direction you face, smooths it, and points the arrow at the strongest direction. The arrow's color shows confidence (green strong, amber fair, orange weak). Walk a few steps that way and sweep again; the signal gets clearer as you close in.
+
+### Finding a Tile (or any tracker)
+
+Open **Trackers**, then tap **Find (arrow)** on the tracker. Sweep in a circle as described above and walk where the arrow points. The audio finder beeps faster as you get closer. **Ring** sends the industry-standard "play sound" command for unwanted trackers. Many trackers only accept it when they're away from their owner. Tiles normally ring only for their owner's Tile account, so an unknown Tile may stay silent. In that case, the arrow and the audio finder are the way to find it. If it's your own Tile, you can also ring it from the Tile app.
+
+Trackers change their Bluetooth address now and then for privacy. If the tracker goes quiet and the same kind of tracker appears at a similar signal strength, the finder switches to the new address and tells you.
 
 ## Building from source
 
