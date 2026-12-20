@@ -100,7 +100,7 @@ keyAlias=bluepulse
 keyPassword=…
 ```
 
-Without it, the release build is signed with the debug key. Keep the same release key for every update, or Android will refuse to install the new version over the old one.
+Without it, the release build comes out unsigned (`app-release-unsigned.apk`), which is what F-Droid needs; for a build to install yourself, use `./gradlew assembleDebug`. Keep the same release key for every update, or Android will refuse to install the new version over the old one.
 
 ### Windows
 
@@ -121,6 +121,12 @@ This builds `dist\BluePulse\` (installed version), `dist\BluePulse-Portable.exe`
 - `BLUEPULSE_KEYSTORE_PASSWORD`, `BLUEPULSE_KEY_ALIAS`, `BLUEPULSE_KEY_PASSWORD`
 
 `.github/workflows/windows.yml` builds the installer and the portable EXE on a Windows runner.
+
+`.github/workflows/release.yml` publishes a release when `versionName` in `app/build.gradle.kts` changes on `main`: it tags the commit `v<version>`, builds the APK (release-signed if the secrets above exist, otherwise a `-test.apk` debug build) and the Windows files, and attaches them all with a `SHA256SUMS.txt`.
+
+### F-Droid
+
+The Android app meets F-Droid's rules: it's GPL-3.0, uses only free libraries from Google's and Maven Central's repositories, has no Google Play services or tracking, and builds unsigned so F-Droid can sign it. The store text and icon are in `fastlane/metadata/android/en-US/`, and the build recipe is `store/fdroid/com.stpaulmesh.bluepulse.yml`. See `store/RELEASING.md` for releasing and for submitting to F-Droid.
 
 ## Project layout
 

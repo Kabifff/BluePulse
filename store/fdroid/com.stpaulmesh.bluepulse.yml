@@ -1,0 +1,28 @@
+# F-Droid build recipe. Submit it as metadata/com.stpaulmesh.bluepulse.yml in a merge request to
+# https://gitlab.com/fdroid/fdroiddata (see store/RELEASING.md).
+Categories:
+  - Connectivity
+License: GPL-3.0-or-later
+AuthorName: Christopher Ferguson
+WebSite: https://stpaulmesh.com
+SourceCode: https://github.com/Kabifff/BluePulse
+IssueTracker: https://github.com/Kabifff/BluePulse/issues
+Changelog: https://github.com/Kabifff/BluePulse/releases
+
+AutoName: Blue Pulse
+
+RepoType: git
+Repo: https://github.com/Kabifff/BluePulse.git
+
+Builds:
+  - versionName: 1.1.1
+    versionCode: 3
+    commit: v1.1.1
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+CurrentVersion: 1.1.1
+CurrentVersionCode: 3

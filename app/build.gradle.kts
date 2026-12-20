@@ -7,7 +7,8 @@ plugins {
 }
 
 // Release signing: put a keystore.properties file in the project root (never commit it),
-// or set the BLUEPULSE_KEYSTORE_* environment variables in CI.
+// or set the BLUEPULSE_KEYSTORE_* environment variables in CI. Without either, release builds come
+// out unsigned, as F-Droid needs (it signs the builds it makes itself).
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -23,8 +24,8 @@ android {
         applicationId = "com.stpaulmesh.bluepulse"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
     }
 
     val storePath = signingValue("storeFile", "BLUEPULSE_KEYSTORE_FILE")
@@ -44,8 +45,14 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
+    }
+
+    // F-Droid rejects the encrypted list of dependencies that Android Studio adds to APKs.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     compileOptions {
@@ -70,6 +77,16 @@ android {
     lint {
         abortOnError = false
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // Store screenshots: ./gradlew :app:testDebugUnitTest --tests '*StoreScreenshots*' -Pbp.shots
+        // Left out of ordinary test runs, so they don't start Robolectric.
+        unitTests.all {
+            it.systemProperty("bp.shots", if (project.hasProperty("bp.shots")) "on" else "off")
+            it.maxHeapSize = "2g"
+            if (!project.hasProperty("bp.shots")) it.exclude("**/StoreScreenshots*")
+        }
+    }
 }
 
 dependencies {
@@ -88,4 +105,10 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
 
     testImplementation("junit:junit:4.13.2")
+    // Store screenshots (StoreScreenshots), drawn on the computer with Robolectric.
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

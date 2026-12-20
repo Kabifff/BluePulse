@@ -20,3 +20,6 @@ bluepulse_windows/venv/
 bluepulse_windows/BluePulse_Data/
 __pycache__/
 *.pyc
+
+# Kotlin compiler
+.kotlin/
