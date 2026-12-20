@@ -52,6 +52,7 @@ fun SettingsScreen(
     onAlertNewDevices: (Boolean) -> Unit,
     onAlertLeftBehind: (Boolean) -> Unit,
     onOpenPaired: () -> Unit,
+    updates: (@Composable () -> Unit)? = null,
     bottomBar: @Composable () -> Unit
 ) {
     Scaffold(
@@ -133,6 +134,8 @@ fun SettingsScreen(
                     OutlinedButton(onClick = onOpenPaired, modifier = Modifier.padding(top = 8.dp)) { Text("Paired devices") }
                 }
             }
+
+            updates?.invoke()
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {

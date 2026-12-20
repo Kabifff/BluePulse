@@ -12,7 +12,7 @@ Get the latest files from the [Releases](../../releases) page.
 
 | Platform | File | Notes |
 |---|---|---|
-| Android 8.0+ | `BluePulse-<version>.apk` | Sideload; allow "Install unknown apps" for your browser or file manager |
+| Android 8.0+ | `BluePulse-<version>.apk` (+ `.sha256`) | Sideload; allow "Install unknown apps" for your browser or file manager. Can update itself if you turn on **Settings › Updates** |
 | Windows 10/11 (64-bit) | `BluePulse-Setup-<version>.exe` | Installs to Program Files, adds Start menu and optional desktop shortcuts |
 | Windows portable | `BluePulse-Portable-<version>.exe` | No install. Keeps its settings and logs in `BluePulse_Data\` next to the EXE, so it runs off a USB drive |
 
@@ -105,6 +105,16 @@ See [docs/BLUETOOTH_APP_RESEARCH.md](docs/BLUETOOTH_APP_RESEARCH.md) for the 50 
 
 Turn the phone into a test device: a connectable peripheral, or an iBeacon, AltBeacon, Eddystone-UID or Eddystone-URL beacon.
 
+### Updates (Android, GitHub build)
+
+Off by default. Turn on **Settings › Updates › Updates from GitHub** and Blue Pulse checks this repository's latest release once a day, and whenever you tap **Check now**. When there's a newer version it shows what's new. Then:
+
+1. **Download** fetches `BluePulse-<version>.apk` over HTTPS from GitHub only.
+2. Blue Pulse checks that the file is Blue Pulse, that it's newer, and that it's signed with the same key as the installed app. If the release has a `.sha256` file, it checks that too.
+3. **Install** hands the file to Android's installer, which asks you to confirm. The first time, Android also asks you to allow "Install unknown apps" for Blue Pulse. Your settings and history are kept.
+
+With updates off, the app never goes online. The Google Play build doesn't include the updater at all; Play updates it.
+
 ## How the direction pointer works
 
 Phones can't measure the angle a Bluetooth signal arrives from, but your body can help. Held against your chest, the phone hears a device a few dB weaker when you face away from it, because your body is in the way. This is the "body fade" trick radio fox hunters use. Tap **Start sweep** and turn slowly in a full circle. Blue Pulse records the signal for every direction you face, smooths it, and points the arrow at the strongest direction. The arrow's color shows confidence (green strong, amber fair, orange weak). Walk a few steps that way and sweep again; the signal gets clearer as you close in.
@@ -122,10 +132,11 @@ Trackers change their Bluetooth address now and then for privacy. If the tracker
 Requirements: JDK 17+, Android SDK 35 (Android Studio installs both).
 
 ```
-./gradlew test assembleRelease
+./gradlew test assembleGithubRelease      # sideload APK with the opt-in updater
+./gradlew bundlePlayRelease                  # App Bundle for Google Play (no updater, no internet permission)
 ```
 
-The APK lands in `app/build/outputs/apk/release/`. To sign releases, create `keystore.properties` in the project root (never commit it):
+The APK lands in `app/build/outputs/apk/github/release/`, the bundle in `app/build/outputs/bundle/playRelease/`. To sign releases, create `keystore.properties` in the project root (never commit it):
 
 ```
 storeFile=/path/to/bluepulse-release.jks
@@ -134,7 +145,7 @@ keyAlias=bluepulse
 keyPassword=…
 ```
 
-Without it, the release build is signed with the debug key. Keep the same release key for every update, or Android will refuse to install the new version over the old one.
+Without it, the release build is signed with the debug key. Keep the same release key for every update, or Android will refuse to install the new version over the old one. That includes in-app updates: Blue Pulse refuses an update signed with a different key. CI builds without the keystore secrets get a throwaway debug key, so don't publish those as releases.
 
 ### Windows
 
@@ -149,7 +160,7 @@ This builds `dist\BluePulse\` (installed version), `dist\BluePulse-Portable.exe`
 
 ### GitHub Actions
 
-`.github/workflows/android.yml` runs the tests and builds the APK on every push. If these repository secrets exist, the APK is release-signed:
+`.github/workflows/android.yml` runs the tests on every push. It builds `BluePulse-<version>.apk` with its `.sha256` file and the Play App Bundle. To publish an update, create a GitHub Release tagged `v<version>` (for example `v1.3.0`) and attach those two files; installed copies with updates turned on will offer it. Bump `versionCode` and `versionName` first. If these repository secrets exist, the APK is release-signed:
 
 - `BLUEPULSE_KEYSTORE_BASE64` — the `.jks` file, base64-encoded
 - `BLUEPULSE_KEYSTORE_PASSWORD`, `BLUEPULSE_KEY_ALIAS`, `BLUEPULSE_KEY_PASSWORD`
@@ -184,6 +195,7 @@ shared/bluetooth_names.json  company, service and characteristic names used by b
 - Android 12+ asks for "Nearby devices". Allowing Location as well lets Android report beacons and trackers it otherwise hides, and lets Blue Pulse remember where favorites and trackers were seen. Android 11 and older need Location turned on to return any Bluetooth scan results.
 - Connection history and per-device volume rules work through Android's connect/disconnect broadcasts, so they keep working when Blue Pulse is closed.
 - Some device-manager actions (connect audio, unpair, battery, codec) use Android calls that not every phone allows apps to make. Blue Pulse tells you when a phone refuses and points you to Bluetooth settings.
-- Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and nothing leaves your device.
+- The GitHub build only goes online if you turn on updates, and then only to github.com. The Play build has no internet permission at all.
+- Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and none of your scan, location or device data ever leaves the phone.
 - Distance is a rough estimate from signal strength (assumes −59 dBm at 1 m). Walls, bodies and antennas change it a lot.
 - Tracker alerts are a helpful hint, not a guarantee: trackers that change their address often can slip past.

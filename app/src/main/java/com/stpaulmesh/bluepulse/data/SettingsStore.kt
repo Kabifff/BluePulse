@@ -66,6 +66,19 @@ class SettingsStore(context: Context) {
     private val _audioRules = MutableStateFlow(loadAudioRules())
     val audioRules: StateFlow<Map<String, AudioRule>> = _audioRules
 
+    private val _updatesEnabled = MutableStateFlow(prefs.getBoolean(KEY_UPDATES, false))
+    /** Opt-in: off until the user turns it on. While off, Blue Pulse never contacts the update server. */
+    val updatesEnabled: StateFlow<Boolean> = _updatesEnabled
+
+    fun setUpdatesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UPDATES, enabled).apply()
+        _updatesEnabled.value = enabled
+    }
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
+
     @Volatile
     private var trusted: Set<String> = prefs.getStringSet(KEY_TRUSTED, emptySet())!!.toSet()
 
@@ -208,6 +221,8 @@ class SettingsStore(context: Context) {
     companion object {
         const val MACRO_COUNT = 6
         private const val KEY_ALERT_LEFT = "alert_left_behind"
+        private const val KEY_UPDATES = "updates_enabled"
+        private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
         private const val KEY_MACROS = "terminal_macros"
         private const val KEY_AUDIO_RULES = "audio_rules"
         private const val KEY_THEME = "theme_mode"

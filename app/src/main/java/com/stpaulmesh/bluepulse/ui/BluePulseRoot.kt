@@ -355,6 +355,20 @@ fun BluePulseRoot(
                 onAlertNewDevices = viewModel::setAlertNewDevices,
                 onAlertLeftBehind = viewModel::setAlertLeftBehind,
                 onOpenPaired = { openManager("settings") },
+                updates = if (viewModel.updater != null) {
+                    {
+                        val enabled by viewModel.updatesEnabled.collectAsStateWithLifecycle()
+                        val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+                        UpdatesCard(
+                            enabled = enabled,
+                            state = updateState,
+                            onEnabled = viewModel::setUpdatesEnabled,
+                            onCheck = { viewModel.checkForUpdates() },
+                            onDownload = viewModel::downloadUpdate,
+                            onInstall = { viewModel.installUpdate() }
+                        )
+                    }
+                } else null,
                 bottomBar = bottomBar
             )
         }

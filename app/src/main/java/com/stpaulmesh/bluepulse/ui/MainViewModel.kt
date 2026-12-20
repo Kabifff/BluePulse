@@ -40,6 +40,9 @@ import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
 import com.stpaulmesh.bluepulse.hid.HidDeviceController
 import com.stpaulmesh.bluepulse.service.BleBackgroundService
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
+import com.stpaulmesh.bluepulse.update.AppUpdater
+import com.stpaulmesh.bluepulse.update.UpdateState
+import com.stpaulmesh.bluepulse.update.UpdaterProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +76,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val trackerSound = TrackerSoundPlayer(app)
     private val connectionStore = (app as BluePulseApp).connectionHistory
     @Volatile private var ringing = false
+
+    /** Null in the Google Play build, which Play keeps up to date. */
+    val updater: AppUpdater? = UpdaterProvider.create(app)
+    val updateState: StateFlow<UpdateState> = updater?.state ?: MutableStateFlow(UpdateState.Idle)
+    val updatesEnabled: StateFlow<Boolean> = settings.updatesEnabled
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
     val dynamicColor: StateFlow<Boolean> = settings.dynamicColor
@@ -184,6 +192,32 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Updates (GitHub build, opt-in)
+    fun setUpdatesEnabled(enabled: Boolean) {
+        settings.setUpdatesEnabled(enabled)
+        if (enabled) checkForUpdates() else updater?.reset()
+    }
+
+    fun checkForUpdates(announce: Boolean = false) {
+        val u = updater ?: return
+        if (!settings.updatesEnabled.value) return
+        viewModelScope.launch {
+            u.check()
+            settings.lastUpdateCheckMs = System.currentTimeMillis()
+            val s = u.state.value
+            if (announce && s is UpdateState.Available) {
+                _toolMessage.value = "Blue Pulse ${s.release.version} is available. Open Settings › Updates to install it."
+            }
+        }
+    }
+
+    fun downloadUpdate() {
+        val u = updater ?: return
+        viewModelScope.launch { u.download() }
+    }
+
+    fun installUpdate() = updater?.install()
+
     // Terminal macros
     fun setMacro(index: Int, macro: Macro?) = settings.setMacro(index, macro)
 
@@ -226,6 +260,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun stopBeacon() {
         beacon.stopAdvertising()
         _beaconStatus.value = BeaconStatus(false, "Stopped.")
+    }
+
+    init {
+        // At most one automatic check a day, and only if the user opted in.
+        if (updater != null && settings.updatesEnabled.value &&
+            System.currentTimeMillis() - settings.lastUpdateCheckMs > 24 * 60 * 60_000L
+        ) {
+            checkForUpdates(announce = true)
+        }
     }
 
     override fun onCleared() {

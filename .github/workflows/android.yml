@@ -35,10 +35,25 @@ jobs:
           BLUEPULSE_KEY_PASSWORD: ${{ secrets.BLUEPULSE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew test assembleRelease
+          ./gradlew test assembleGithubRelease bundlePlayRelease
 
-      - name: Upload APK
+      # The in-app updater (GitHub build) looks for BluePulse-<version>.apk on the latest
+      # release and checks it against BluePulse-<version>.apk.sha256 when that file is attached.
+      - name: Name the APK and write its checksum
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mkdir -p dist
+          cp app/build/outputs/apk/github/release/app-github-release.apk "dist/BluePulse-$VERSION.apk"
+          (cd dist && sha256sum "BluePulse-$VERSION.apk" > "BluePulse-$VERSION.apk.sha256")
+
+      - name: Upload APK (GitHub Releases build)
         uses: actions/upload-artifact@v4
         with:
           name: blue-pulse-android
-          path: app/build/outputs/apk/release/*.apk
+          path: dist/*
+
+      - name: Upload App Bundle (Google Play build)
+        uses: actions/upload-artifact@v4
+        with:
+          name: blue-pulse-play-bundle
+          path: app/build/outputs/bundle/playRelease/*.aab

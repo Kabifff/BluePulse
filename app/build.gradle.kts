@@ -39,6 +39,22 @@ android {
         }
     }
 
+    // Two ways to ship the app:
+    //  github: sideloaded APK from GitHub Releases, with the opt-in self-updater.
+    //  play:   Google Play build. Play updates it, so the updater code and the
+    //          INTERNET / REQUEST_INSTALL_PACKAGES permissions are left out entirely.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            buildConfigField("String", "UPDATE_REPO", "\"Kabifff/BluePulse\"")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("String", "UPDATE_REPO", "\"\"")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
