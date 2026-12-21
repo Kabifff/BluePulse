@@ -62,6 +62,7 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Play a sound on a tracker so you can find it (when the tracker allows it) | ✓ | |
 | Find (direction arrow) and Ring buttons on every tracker in the Trackers tab | ✓ | |
 | Finder keeps following a tracker when it changes its Bluetooth address | ✓ | |
+| My trackers: save your own Tile (wallet, keys…) and find it with the arrow | ✓ | |
 
 ### Connecting (GATT)
 
@@ -124,6 +125,16 @@ Phones can't measure the angle a Bluetooth signal arrives from, but your body ca
 Open **Trackers**, then tap **Find (arrow)** on the tracker. Sweep in a circle as described above and walk where the arrow points. The audio finder beeps faster as you get closer. **Ring** sends the industry-standard "play sound" command for unwanted trackers. Many trackers only accept it when they're away from their owner. Tiles normally ring only for their owner's Tile account, so an unknown Tile may stay silent. In that case, the arrow and the audio finder are the way to find it. If it's your own Tile, you can also ring it from the Tile app.
 
 Trackers change their Bluetooth address now and then for privacy. If the tracker goes quiet and the same kind of tracker appears at a similar signal strength, the finder switches to the new address and tells you.
+
+### Finding your own Tile (your wallet, keys…)
+
+1. Hold your Tile against the phone, open **Trackers** and tap **Scan for trackers now**. The tracker with the strongest signal gets a **Closest** badge.
+2. Tap **This is mine** on it and give it a name, like "Wallet".
+3. From then on it's listed under **My trackers**, with when and where it was last seen. Tap **Find (arrow)** to walk to it.
+
+Your own trackers don't raise "following you" alerts, and the left-behind alert (Settings) tells you if one drops out of range while you're scanning. Tiles keep the same Bluetooth address, so Blue Pulse recognizes yours every time.
+
+A Tile that's connected to the Tile app on this phone may stop advertising, so the scanner can't hear it. For saved devices the finder then reads the signal over a direct Bluetooth connection, sharing the Tile app's connection when there is one, so the arrow keeps working. Ringing your own Tile needs the key that only the Tile app has. If the Tile app is installed, **Ring in Tile app** opens it so you can ring the Tile there, then come back to the arrow.
 
 ## Building from source
 

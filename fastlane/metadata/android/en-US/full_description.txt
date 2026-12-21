@@ -23,6 +23,7 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <li>Detects Apple Find My, Samsung SmartTag and Tile trackers</li>
 <li>"Following you" alert when one stays near you for about ten minutes or turns up in three places</li>
 <li>Find any tracker with the arrow, follow it when it changes its Bluetooth address, and ring it when the tracker allows it</li>
+<li>My trackers: save your own Tile (on your wallet or keys) and walk to it with the arrow, even while the Tile app is connected to it</li>
 <li>Tracker history kept on the phone</li>
 </ul>
 

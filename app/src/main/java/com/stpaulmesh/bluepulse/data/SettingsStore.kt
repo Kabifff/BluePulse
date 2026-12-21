@@ -15,12 +15,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
-/** A device the user starred, with an optional custom name and where/when it was last seen. */
+/**
+ * A device the user starred, with an optional custom name and where/when it was last seen.
+ * [owned] marks a tracker the user said is theirs (like the Tile on their wallet): it's listed
+ * under "My trackers" and never raises a "following you" alert. [trackerType] is the
+ * [com.stpaulmesh.bluepulse.domain.TrackerType] name it was claimed as.
+ */
 data class Favorite(
     val nickname: String? = null,
     val lastSeenMs: Long = 0,
     val lat: Double? = null,
-    val lon: Double? = null
+    val lon: Double? = null,
+    val owned: Boolean = false,
+    val trackerType: String? = null
 )
 
 /** A saved terminal command: one tap sends [value] (text, or hex bytes when [hex]). */
@@ -184,6 +191,25 @@ class SettingsStore(context: Context) {
         saveFavorites(map)
     }
 
+    /** Saves a tracker as the user's own, under [nickname] (like "Wallet"). */
+    @Synchronized
+    fun claimTracker(address: String, nickname: String, trackerType: String) {
+        val current = _favorites.value[address] ?: Favorite()
+        val updated = current.copy(
+            nickname = nickname.trim().takeIf { it.isNotEmpty() } ?: current.nickname,
+            owned = true,
+            trackerType = trackerType
+        )
+        saveFavorites(_favorites.value + (address to updated))
+    }
+
+    /** Undoes [claimTracker]: the device stays a favorite, but is no longer "mine". */
+    @Synchronized
+    fun unclaimTracker(address: String) {
+        val current = _favorites.value[address] ?: return
+        saveFavorites(_favorites.value + (address to current.copy(owned = false)))
+    }
+
     @Synchronized
     fun markFavoriteSeen(address: String, timeMs: Long, lat: Double?, lon: Double?) {
         val current = _favorites.value[address] ?: return
@@ -199,6 +225,8 @@ class SettingsStore(context: Context) {
                 put("lastSeenMs", f.lastSeenMs)
                 f.lat?.let { put("lat", it) }
                 f.lon?.let { put("lon", it) }
+                if (f.owned) put("owned", true)
+                f.trackerType?.let { put("trackerType", it) }
             })
         }
         prefs.edit().putString(KEY_FAVORITES, root.toString()).apply()
@@ -213,7 +241,9 @@ class SettingsStore(context: Context) {
                 nickname = o.optString("nickname").takeIf { it.isNotEmpty() },
                 lastSeenMs = o.optLong("lastSeenMs"),
                 lat = if (o.has("lat")) o.getDouble("lat") else null,
-                lon = if (o.has("lon")) o.getDouble("lon") else null
+                lon = if (o.has("lon")) o.getDouble("lon") else null,
+                owned = o.optBoolean("owned"),
+                trackerType = o.optString("trackerType").takeIf { it.isNotEmpty() }
             )
         }
     }.getOrDefault(emptyMap())

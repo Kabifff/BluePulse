@@ -27,6 +27,8 @@ import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
+import com.stpaulmesh.bluepulse.data.LinkRssiMonitor
+import com.stpaulmesh.bluepulse.data.LinkState
 import com.stpaulmesh.bluepulse.data.Macro
 import com.stpaulmesh.bluepulse.data.PairedDeviceInfo
 import com.stpaulmesh.bluepulse.data.PairedDeviceManager
@@ -36,6 +38,7 @@ import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
 import com.stpaulmesh.bluepulse.data.TrackerSoundPlayer
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
+import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
 import com.stpaulmesh.bluepulse.hid.HidDeviceController
 import com.stpaulmesh.bluepulse.service.BleBackgroundService
@@ -74,6 +77,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val hid = HidDeviceController(app)
     val pairedManager = PairedDeviceManager(app)
     private val trackerSound = TrackerSoundPlayer(app)
+    private val linkMonitor = LinkRssiMonitor(app)
+    val linkState: StateFlow<LinkState> = linkMonitor.state
     private val connectionStore = (app as BluePulseApp).connectionHistory
     @Volatile private var ringing = false
 
@@ -181,7 +186,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (ringing) return
         _toolMessage.value = "Connecting to the tracker…"
         val type = uiState.value.devices.firstOrNull { it.address == address }?.trackerType
-            ?: com.stpaulmesh.bluepulse.domain.TrackerType.UNKNOWN_TRACKER
+            ?: settings.favorite(address)?.trackerType?.let { n -> TrackerType.entries.firstOrNull { it.name == n } }
+            ?: TrackerType.UNKNOWN_TRACKER
         ringing = true
         viewModelScope.launch {
             try {
@@ -191,6 +197,30 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // My trackers
+    fun claimTracker(address: String, nickname: String, type: TrackerType) {
+        ScanManager.claimTracker(address, nickname, type)
+        _toolMessage.value = "Saved as \"${nickname.trim().ifEmpty { type.label }}\". Find it under My trackers."
+    }
+
+    fun unclaimTracker(address: String) = ScanManager.unclaimTracker(address)
+
+    /** Opens the Tile app, which can ring your own Tile. Returns false when it isn't installed. */
+    fun openTileApp(): Boolean {
+        val intent = app.packageManager.getLaunchIntentForPackage(TILE_APP_PACKAGE) ?: return false
+        return runCatching {
+            app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun hasTileApp(): Boolean = app.packageManager.getLaunchIntentForPackage(TILE_APP_PACKAGE) != null
+
+    // Direct-connection signal for the finder
+    fun isConnectedToPhone(address: String): Boolean = linkMonitor.isConnectedToPhone(address)
+    fun startLink(address: String) = linkMonitor.start(address)
+    fun stopLink() = linkMonitor.stop()
 
     // Updates (GitHub build, opt-in)
     fun setUpdatesEnabled(enabled: Boolean) {
@@ -272,6 +302,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        linkMonitor.stop()
         gatt.disconnect()
         classicSerial.disconnect()
         hid.stop()
@@ -281,3 +312,5 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         super.onCleared()
     }
 }
+
+private const val TILE_APP_PACKAGE = "com.thetileapp.tile"

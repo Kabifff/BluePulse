@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,6 +62,10 @@ fun BluePulseRoot(
     var finderBack by rememberSaveable { mutableStateOf<String?>(null) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val linkState by viewModel.linkState.collectAsStateWithLifecycle()
+    val tileApp: (() -> Unit)? = if (remember { viewModel.hasTileApp() }) {
+        { if (!viewModel.openTileApp()) onMessage("Couldn't open the Tile app.") }
+    } else null
     val macros by viewModel.macros.collectAsStateWithLifecycle()
     val toolMessage by viewModel.toolMessage.collectAsStateWithLifecycle()
 
@@ -138,13 +143,18 @@ fun BluePulseRoot(
                 stopTone = viewModel::stopTone,
                 onOpenMap = onOpenMap,
                 devices = state.devices,
-                onRing = if (device?.trackerType?.isTracker == true) {
+                onRing = if (device?.trackerType?.isTracker == true || favorites[address]?.owned == true) {
                     { withBluetooth { viewModel.playTrackerSound(address) } }
                 } else null,
                 onFollowNewAddress = { next ->
                     if (finderBack?.startsWith("device:") == true) finderBack = "device:$next"
                     route = "finder:$next"
-                }
+                },
+                linkState = linkState,
+                isConnectedToPhone = { viewModel.isConnectedToPhone(address) },
+                onStartLink = { withBluetooth { viewModel.startLink(address) } },
+                onStopLink = viewModel::stopLink,
+                onOpenTileApp = tileApp
             )
         }
 
@@ -319,7 +329,12 @@ fun BluePulseRoot(
                 onRing = { withBluetooth { viewModel.playTrackerSound(it) } },
                 onOpenMap = onOpenMap,
                 onClearHistory = viewModel::clearTrackerHistory,
-                bottomBar = bottomBar
+                bottomBar = bottomBar,
+                favorites = favorites,
+                connectedToPhone = viewModel::isConnectedToPhone,
+                onClaim = viewModel::claimTracker,
+                onUnclaim = viewModel::unclaimTracker,
+                onOpenTileApp = tileApp
             )
         }
 

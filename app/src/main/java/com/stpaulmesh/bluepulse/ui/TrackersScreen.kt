@@ -11,6 +11,8 @@ package com.stpaulmesh.bluepulse.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,14 +48,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.data.DeviceRecord
+import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
+import com.stpaulmesh.bluepulse.domain.DirectLinkPolicy
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
 import java.text.DateFormat
 import java.util.Date
 
 /** Manual tracker scan + every tracker ever seen, saved on the phone. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TrackersScreen(
     liveTrackers: List<DeviceRecord>,
@@ -64,9 +69,22 @@ fun TrackersScreen(
     onRing: (String) -> Unit,
     onOpenMap: (Double, Double, String) -> Unit,
     onClearHistory: () -> Unit,
-    bottomBar: @Composable () -> Unit
+    bottomBar: @Composable () -> Unit,
+    /** Saved devices; trackers marked [Favorite.owned] are listed under "My trackers". */
+    favorites: Map<String, Favorite> = emptyMap(),
+    /** Whether a device is connected to this phone right now (by the Tile app, say). */
+    connectedToPhone: (String) -> Boolean = { false },
+    onClaim: (address: String, nickname: String, type: TrackerType) -> Unit = { _, _, _ -> },
+    onUnclaim: (String) -> Unit = {},
+    /** Opens the Tile app to ring your own Tile; null when it isn't installed. */
+    onOpenTileApp: (() -> Unit)? = null
 ) {
     var confirmClear by remember { mutableStateOf(false) }
+    var claiming by remember { mutableStateOf<DeviceRecord?>(null) }
+    var unclaiming by remember { mutableStateOf<String?>(null) }
+    val mine = favorites.filter { it.value.owned }.toList().sortedBy { (it.second.nickname ?: it.first).lowercase() }
+    val others = liveTrackers.filter { favorites[it.address]?.owned != true }
+    val closest = DirectLinkPolicy.closest(others.associate { it.address to it.rssi })
     val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
 
     Scaffold(
@@ -96,8 +114,60 @@ fun TrackersScreen(
             if (!isScanning) {
                 item { Button(onClick = onStartScanning, modifier = Modifier.fillMaxWidth()) { Text("Scan for trackers now") } }
             }
-            item { Text("Nearby right now (${liveTrackers.size})", style = MaterialTheme.typography.titleMedium) }
-            if (liveTrackers.isEmpty()) {
+            item { Text("My trackers (${mine.size})", style = MaterialTheme.typography.titleMedium) }
+            if (mine.isEmpty()) {
+                item {
+                    Text(
+                        "Add your own Tile (or other tracker) to find your wallet or keys with the arrow: hold it next to " +
+                            "the phone, then tap \"This is mine\" on the tracker marked Closest below.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(mine, key = { "mine-${it.first}" }) { (address, fav) ->
+                val live = liveTrackers.firstOrNull { it.address == address }
+                val type = TrackerType.entries.firstOrNull { it.name == fav.trackerType } ?: live?.trackerType ?: TrackerType.UNKNOWN_TRACKER
+                val linked = connectedToPhone(address)
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(fav.nickname ?: type.label, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            buildString {
+                                append(type.label)
+                                append(" • ")
+                                append(
+                                    when {
+                                        live != null -> "nearby now, ${live.rssi} dBm, ~${live.estimatedDistanceMeters} m"
+                                        linked -> "connected to this phone"
+                                        fav.lastSeenMs > 0 -> "last seen ${fmt.format(Date(fav.lastSeenMs))}"
+                                        else -> "not seen yet"
+                                    }
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onFind(address) }) { Text("Find (arrow)") }
+                            if (type == TrackerType.TILE && onOpenTileApp != null) {
+                                OutlinedButton(onClick = onOpenTileApp) { Text("Ring in Tile app") }
+                            } else if (live != null) {
+                                OutlinedButton(onClick = { onRing(address) }) { Text("Ring") }
+                            }
+                            if (fav.lat != null && fav.lon != null) {
+                                OutlinedButton(onClick = { onOpenMap(fav.lat, fav.lon, fav.nickname ?: type.label) }) { Text("Map") }
+                            }
+                            TextButton(onClick = { unclaiming = address }) { Text("Not mine") }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Spacer(Modifier.padding(top = 8.dp))
+                Text("Nearby right now (${others.size})", style = MaterialTheme.typography.titleMedium)
+            }
+            if (others.isEmpty()) {
                 item {
                     Text(
                         if (isScanning) "No trackers detected nearby." else "Not scanning.",
@@ -106,7 +176,7 @@ fun TrackersScreen(
                     )
                 }
             }
-            items(liveTrackers, key = { "live-${it.address}" }) { d ->
+            items(others, key = { "live-${it.address}" }) { d ->
                 Card(
                     Modifier.fillMaxWidth().clickable { onOpenDevice(d.address) },
                     colors = if (d.possibleFollower) CardDefaults.cardColors(containerColor = TrackerAccent.copy(alpha = 0.18f)) else CardDefaults.cardColors()
@@ -115,13 +185,15 @@ fun TrackersScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(d.trackerType.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             if (d.possibleFollower) Badge("Following you?", TrackerAccent)
+                            else if (d.address == closest) Badge("Closest", MaterialTheme.colorScheme.primary)
                         }
                         Text("${d.address} • ${d.rssi} dBm • ~${d.estimatedDistanceMeters} m", style = MaterialTheme.typography.bodySmall)
-                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onFind(d.address) }) { Text("Find (arrow)") }
                             if (d.isConnectable || d.trackerType == TrackerType.TILE) {
                                 OutlinedButton(onClick = { onRing(d.address) }) { Text("Ring") }
                             }
+                            TextButton(onClick = { claiming = d }) { Text("This is mine") }
                         }
                     }
                 }
@@ -162,6 +234,25 @@ fun TrackersScreen(
         }
     }
 
+    claiming?.let { d ->
+        ClaimTrackerDialog(
+            device = d,
+            isClosest = d.address == closest,
+            onDismiss = { claiming = null },
+            onSave = { name -> onClaim(d.address, name, d.trackerType); claiming = null }
+        )
+    }
+
+    unclaiming?.let { address ->
+        AlertDialog(
+            onDismissRequest = { unclaiming = null },
+            title = { Text("Remove from My trackers?") },
+            text = { Text("It stays in your favorites, and Blue Pulse will check it for \"following you\" again like any other tracker.") },
+            confirmButton = { TextButton(onClick = { onUnclaim(address); unclaiming = null }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { unclaiming = null }) { Text("Cancel") } }
+        )
+    }
+
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -171,4 +262,38 @@ fun TrackersScreen(
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } }
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClaimTrackerDialog(device: DeviceRecord, isClosest: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(device.nickname.orEmpty()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("This ${device.trackerType.label} is mine") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (isClosest) "This is the closest tracker (${device.rssi} dBm), so it's probably the one in your hand."
+                    else "Not sure it's yours? Hold your tracker against the phone: yours is the one marked Closest, " +
+                        "with the strongest signal (${device.rssi} dBm for this one).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                OutlinedTextField(value = name, onValueChange = { name = it.take(40) }, label = { Text("What is it on?") }, singleLine = true)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Wallet", "Keys", "Bag", "Car", "Bike").forEach { s ->
+                        OutlinedButton(onClick = { name = s }) { Text(s) }
+                    }
+                }
+                Text(
+                    "Blue Pulse will list it under My trackers, point you to it with the arrow, remember where it was last " +
+                        "seen, and won't warn you that it's following you.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

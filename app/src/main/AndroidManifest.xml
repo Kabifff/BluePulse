@@ -23,6 +23,8 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="*/*" />
         </intent>
+        <!-- To offer "Ring in Tile app" for your own Tile when the Tile app is installed. -->
+        <package android:name="com.thetileapp.tile" />
     </queries>
 
     <application

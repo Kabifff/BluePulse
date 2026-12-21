@@ -63,12 +63,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.Favorite
+import com.stpaulmesh.bluepulse.data.LinkState
 import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.data.ScanManager
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.DirectionConfidence
 import com.stpaulmesh.bluepulse.domain.DirectionEstimator
 import com.stpaulmesh.bluepulse.domain.DirectionFix
+import com.stpaulmesh.bluepulse.domain.DirectLinkPolicy
 import com.stpaulmesh.bluepulse.domain.HandoffCandidate
 import com.stpaulmesh.bluepulse.domain.TrackerHandoff
 import com.stpaulmesh.bluepulse.domain.TrackerType
@@ -102,7 +104,14 @@ fun FinderScreen(
     devices: List<DeviceRecord> = emptyList(),
     /** Asks a tracker to play a sound; null when [device] isn't a tracker. */
     onRing: (() -> Unit)? = null,
-    onFollowNewAddress: (String) -> Unit = {}
+    onFollowNewAddress: (String) -> Unit = {},
+    /** Reading the signal over a direct connection when advertisements stop (saved devices only). */
+    linkState: LinkState = LinkState.OFF,
+    isConnectedToPhone: () -> Boolean = { false },
+    onStartLink: () -> Unit = {},
+    onStopLink: () -> Unit = {},
+    /** Opens the Tile app to ring your own Tile; null when it isn't installed. */
+    onOpenTileApp: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val sensor = remember { HeadingSensor(context) }
@@ -122,7 +131,14 @@ fun FinderScreen(
     var lastHeardMs by remember { mutableStateOf(device?.lastSeenMs ?: System.currentTimeMillis()) }
     var handoffNote by remember { mutableStateOf<String?>(null) }
     // The tracker type outlives the old address's record, which the scanner forgets after a minute.
-    var trackerType by remember { mutableStateOf(device?.trackerType ?: TrackerType.STANDARD_BLE) }
+    var trackerType by remember {
+        mutableStateOf(
+            device?.trackerType?.takeIf { it.isTracker }
+                ?: TrackerType.entries.firstOrNull { it.name == favorite?.trackerType }
+                ?: device?.trackerType ?: TrackerType.STANDARD_BLE
+        )
+    }
+    val owned = favorite?.owned == true
     LaunchedEffect(device?.trackerType) { device?.trackerType?.let { if (it.isTracker) trackerType = it } }
     val latestDevices by rememberUpdatedState(devices)
     val latestAddress by rememberUpdatedState(address)
@@ -163,9 +179,34 @@ fun FinderScreen(
             delay(500)
         }
     }
-    // Follow a tracker that switches to a new Bluetooth address.
-    LaunchedEffect(trackerType) {
-        if (!trackerType.isTracker) return@LaunchedEffect
+    // Saved devices: when advertisements stop (a Tile connected to the Tile app often goes quiet),
+    // read the signal over a direct connection instead. Disconnects when the finder closes.
+    val latestScanning by rememberUpdatedState(isScanning)
+    val latestConnected by rememberUpdatedState(isConnectedToPhone)
+    val latestStartLink by rememberUpdatedState(onStartLink)
+    val latestStopLink by rememberUpdatedState(onStopLink)
+    DisposableEffect(address) { onDispose { latestStopLink() } }
+    LaunchedEffect(address, favorite != null) {
+        if (favorite == null) return@LaunchedEffect
+        var linkOn = false
+        while (true) {
+            if (!linkOn && DirectLinkPolicy.shouldConnect(
+                    isSaved = true,
+                    connectedToPhone = latestConnected(),
+                    silentForMs = System.currentTimeMillis() - lastHeardMs,
+                    isScanning = latestScanning
+                )
+            ) {
+                latestStartLink()
+                linkOn = true
+            }
+            delay(1_000)
+        }
+    }
+    // Follow a tracker that switches to a new Bluetooth address. Not for your own Tile: Tiles keep
+    // their address, so a "new" one would be someone else's.
+    LaunchedEffect(trackerType, owned) {
+        if (!trackerType.isTracker || (owned && trackerType == TrackerType.TILE)) return@LaunchedEffect
         while (true) {
             delay(1_000)
             val now = System.currentTimeMillis()
@@ -194,7 +235,7 @@ fun FinderScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Find ${device?.displayName ?: favorite?.nickname ?: address}") },
+                title = { Text("Find ${favorite?.nickname ?: device?.displayName ?: address}") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 }
@@ -231,7 +272,18 @@ fun FinderScreen(
                             )
                         }
                         handoffNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                        if (onRing != null) {
+                        if (owned && trackerType == TrackerType.TILE && onOpenTileApp != null) {
+                            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = onOpenTileApp) { Text("Ring in Tile app") }
+                                if (onRing != null) OutlinedButton(onClick = onRing) { Text("Try ring here") }
+                            }
+                            Text(
+                                "Your Tile rings from the Tile app, which holds its key. Ring it there, then come back: " +
+                                    "the arrow and the beeps keep working while it rings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (onRing != null) {
                             Button(onClick = onRing, modifier = Modifier.padding(top = 8.dp)) { Text("Ring tracker") }
                             Text(
                                 ringHint(trackerType),
@@ -241,6 +293,18 @@ fun FinderScreen(
                         }
                     }
                 }
+            }
+
+            if (favorite != null && linkState != LinkState.OFF) {
+                Text(
+                    when (linkState) {
+                        LinkState.CONNECTING -> "Not heard lately: connecting directly to read its signal…"
+                        LinkState.CONNECTED -> "Signal read over a direct connection (it stopped advertising, maybe because the Tile app is connected to it)."
+                        else -> "Couldn't connect directly. It may be out of range; Blue Pulse keeps trying while this screen is open."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (linkState == LinkState.UNAVAILABLE) LevelHigh else MaterialTheme.colorScheme.primary
+                )
             }
 
             // ---- Direction pointer

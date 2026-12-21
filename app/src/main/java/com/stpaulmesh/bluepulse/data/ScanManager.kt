@@ -163,6 +163,44 @@ object ScanManager {
         refreshFavorite(address)
     }
 
+    /**
+     * Saves a tracker as the user's own: a named favorite that's trusted, kept out of the
+     * "following you" alerts, and listed under "My trackers".
+     */
+    fun claimTracker(address: String, nickname: String, type: TrackerType) {
+        settings.claimTracker(address, nickname, type.name)
+        settings.markFavoriteSeen(address, records[address]?.lastSeenMs ?: 0L, null, null)
+        settings.setTrusted(address, true)
+        followerAlerts.remove(address)
+        notifiedFollowers.remove(address)
+        records.computeIfPresent(address) { _, r -> r.copy(isTrusted = true, possibleFollower = false) }
+        refreshFavorite(address)
+    }
+
+    fun unclaimTracker(address: String) {
+        settings.unclaimTracker(address)
+        setTrusted(address, false)
+        refreshFavorite(address)
+    }
+
+    /**
+     * Signal strength read over a direct connection (see [LinkRssiMonitor]). A tracker that's
+     * connected to a phone often stops advertising, so this keeps the finder going.
+     */
+    fun reportLinkRssi(address: String, rssi: Int) {
+        val now = System.currentTimeMillis()
+        val hist = rssiHistory.getOrPut(address) { ArrayDeque() }
+        synchronized(hist) {
+            hist.addLast(RssiPoint(address, now, rssi))
+            while (hist.isNotEmpty() && (now - hist.first().timeMs > HISTORY_MS || hist.size > 600)) hist.removeFirst()
+        }
+        records.computeIfPresent(address) { _, r ->
+            r.copy(rssi = rssi, estimatedDistanceMeters = analyzer.calculateDistance(rssi), lastSeenMs = now)
+        }
+        settings.favorite(address)?.let { favoritePresence[address] = now }
+        _samples.tryEmit(RssiPoint(address, now, rssi))
+    }
+
     private fun refreshFavorite(address: String) {
         val fav = settings.favorite(address)
         records.computeIfPresent(address) { _, r -> r.copy(isFavorite = fav != null, nickname = fav?.nickname) }
@@ -200,7 +238,10 @@ object ScanManager {
         // Trackers
         val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty())
         var flagged = false
-        if (trackerType.isTracker) {
+        val previous = records[address]
+        val fav = settings.favorite(address)
+        // Your own trackers (the Tile on your keys) don't need "following you" checks or history.
+        if (trackerType.isTracker && fav?.owned != true) {
             val where = LocationHelper.lastKnown(appContext)
             val alert = trackerEngine.recordSighting(address, trackerType, now, where)
             flagged = alert?.isFollowingUser == true
@@ -216,8 +257,6 @@ object ScanManager {
         }
 
         // Favorites and "new device" alerts
-        val previous = records[address]
-        val fav = settings.favorite(address)
         if (fav != null) {
             favoritePresence[address] = now
             leftBehindNotified.remove(address)

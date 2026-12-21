@@ -116,6 +116,12 @@ class StoreScreenshots {
             RssiPoint(keys, now - s * 1_000L, (-71 + (60 - s) * 16 / 60 + (if (s % 3 == 0) -2 else 1)).coerceAtMost(-52))
         })
 
+        // The car keys' Tile is the user's own, so it's listed under "My trackers".
+        ApplicationProvider.getApplicationContext<BluePulseApp>().settings.apply {
+            claimTracker(keys, "Car keys", TrackerType.TILE.name)
+            markFavoriteSeen(keys, now - 2_000, 44.9537, -93.0900)
+        }
+
         // A tracker seen on a few outings (downtown, Cathedral Hill, Highland Park).
         val tags = ScanManager.trackerHistory
         tags.clear()
