@@ -17,6 +17,7 @@ import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,8 +30,10 @@ import androidx.core.content.FileProvider
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stpaulmesh.bluepulse.data.ScanManager
+import com.stpaulmesh.bluepulse.data.WifiScanner
 import com.stpaulmesh.bluepulse.ui.BluePulseRoot
 import com.stpaulmesh.bluepulse.ui.MainViewModel
+import com.stpaulmesh.bluepulse.ui.SystemActions
 import com.stpaulmesh.bluepulse.ui.theme.BluePulseTheme
 import java.io.File
 
@@ -48,6 +51,17 @@ class MainActivity : ComponentActivity() {
             action?.invoke()
         } else {
             toast("Blue Pulse needs the Bluetooth permissions to scan. You can grant them in Settings › Apps › Blue Pulse.")
+        }
+    }
+
+    private val wifiPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        WifiScanner.refresh()
+        if (!isGranted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            toast("Without Location, Android won't list Wi-Fi networks. You can allow it in Settings › Apps › Blue Pulse › Permissions.")
+        } else if (!locationOn()) {
+            openLocationSettings()
         }
     }
 
@@ -71,10 +85,55 @@ class MainActivity : ComponentActivity() {
                     withBluetooth = ::withBluetooth,
                     onExportCsv = ::exportAndShare,
                     onOpenMap = ::openMap,
-                    onMessage = ::toast
+                    onMessage = ::toast,
+                    system = SystemActions(
+                        openWifiSettings = ::openWifiSettings,
+                        openUrl = ::openUrl,
+                        requestWifiAccess = ::requestWifiAccess,
+                        openLocationSettings = ::openLocationSettings
+                    )
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The user may have just changed Location or permissions in Settings.
+        WifiScanner.refresh()
+    }
+
+    private fun locationOn(): Boolean {
+        val lm = getSystemService(LocationManager::class.java) ?: return true
+        return LocationManagerCompat.isLocationEnabled(lm)
+    }
+
+    /** Android only lists nearby Wi-Fi networks to apps with Location access, and only while Location is on. */
+    private fun requestWifiAccess() {
+        if (!isGranted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            wifiPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        } else if (!locationOn()) {
+            openLocationSettings()
+        } else {
+            WifiScanner.refresh()
+        }
+    }
+
+    private fun openLocationSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            .onFailure { toast("Turn on Location in your phone's settings.") }
+    }
+
+    private fun openWifiSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Intent(Settings.Panel.ACTION_WIFI)
+        else Intent(Settings.ACTION_WIFI_SETTINGS)
+        runCatching { startActivity(intent) }
+            .onFailure { runCatching { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } }
+    }
+
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { toast("No browser found. Your router's settings page is $url") }
     }
 
     private fun requiredPermissions(): List<String> =

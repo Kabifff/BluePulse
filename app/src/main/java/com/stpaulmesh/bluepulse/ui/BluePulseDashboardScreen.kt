@@ -88,7 +88,8 @@ fun BluePulseDashboardScreen(
     onOpenDevice: (String) -> Unit,
     onOpenPaired: () -> Unit,
     onExport: () -> Unit,
-    bottomBar: @Composable () -> Unit
+    bottomBar: @Composable () -> Unit,
+    onOpenInterference: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf("") }
@@ -197,7 +198,7 @@ fun BluePulseDashboardScreen(
                 }
             }
 
-            item { ReportCard(state.interferenceReport, state.isScanning) }
+            item { ReportCard(state.interferenceReport, state.isScanning, onOpenInterference) }
 
             if (state.followerAlerts.isNotEmpty()) {
                 item { FollowerCard(state.followerAlerts, onOpenDevice) }
@@ -287,7 +288,7 @@ fun levelColor(level: InterferenceLevel): Color = when (level) {
 }
 
 @Composable
-private fun ReportCard(report: InterferenceReport?, scanning: Boolean) {
+private fun ReportCard(report: InterferenceReport?, scanning: Boolean, onOpenInterference: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             if (report == null || (!scanning && report.deviceCount == 0)) {
@@ -306,6 +307,9 @@ private fun ReportCard(report: InterferenceReport?, scanning: Boolean) {
             Text("Variance: ${"%.1f".format(report.variance)}")
             Spacer(modifier = Modifier.padding(top = 8.dp))
             Text("Guidance: ${report.recommendedAction}", style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onOpenInterference, contentPadding = PaddingValues(0.dp)) {
+                Text("What's causing it, and how to fix it →")
+            }
         }
     }
 }

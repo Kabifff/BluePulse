@@ -7,7 +7,7 @@ Unicode true
 !define APPNAME "Blue Pulse"
 !define APPEXE "BluePulse.exe"
 !ifndef VERSION
-  !define VERSION "1.1.1"
+  !define VERSION "1.2.0"
 !endif
 !define PUBLISHER "Christopher Ferguson"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BluePulse"

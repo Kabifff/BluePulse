@@ -21,6 +21,7 @@ import queue
 import sys
 import threading
 import time
+import webbrowser
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,6 +34,7 @@ from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 
 import bluepulse_ble as ble
+import bluepulse_interference as bi
 
 try:
     import winsound  # Windows only
@@ -40,7 +42,7 @@ except ImportError:  # pragma: no cover - non-Windows dev machines
     winsound = None
 
 APP_NAME = "Blue Pulse"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 
 try:  # Written by the build script: "installed" or "portable"
     from bluepulse_flavor import FLAVOR
@@ -201,9 +203,13 @@ def analyze_spectrum(devices: List[SignalPoint], now: Optional[float] = None) ->
 
 
 LEVEL_COLORS = {
-    "CLEAR": "#43A047", "LOW": "#43A047", "MODERATE": "#F9A825",
+    "CLEAR": "#43A047", "LOW": "#43A047", "MODERATE": "#F9A825", "MEDIUM": "#F9A825",
     "HIGH": "#EF6C00", "SEVERE": "#E53935", "IDLE": "gray60",
 }
+IMPACT_COLORS = {"HIGH": "#E53935", "MEDIUM": "#F9A825", "LOW": "#43A047"}
+KIND_COLORS = {"own_wifi": "#42A5F5", "wifi": "#42A5F5", "bluetooth": "#4DD0E1", "crowd": "#90A4AE", "bursts": "#AB47BC"}
+WIFI_SCAN_S = 10          # netsh network list refresh while the Interference tab is open
+WIFI_LINK_S = 2           # connected network refresh while finding it
 
 
 def beep(kind: str = "info"):
@@ -250,6 +256,27 @@ class BluePulseDesktopApp(ctk.CTk):
         self._last_order: List[str] = []
         self._beep_finder = False
         self._last_new_alert = 0.0
+
+        # Interference sources
+        self.reception = bi.ReceptionMeter()
+        self._scan_started = 0.0
+        self.wifi_aps: List[bi.WifiAp] = []
+        self.wifi_own: Optional[bi.OwnWifiLink] = None
+        self.wifi_status = "unknown"  # ok | location | none | unknown
+        self.wifi_history: Dict[str, deque] = {}
+        self._wifi_busy = False
+        self._last_wifi_scan = 0.0
+        self._last_wifi_link = 0.0
+        self.finder_wifi: Optional[str] = None  # BSSID the Finder tab is tracking, instead of a Bluetooth device
+        self._src_open: Dict[str, bool] = {}
+        self._src_signature = None
+        self._src_widgets: Dict[str, dict] = {}
+        self._last_report: Optional[bi.SourcesReport] = None
+        self._last_interference = 0.0
+        self._meter_win = None
+        self._if_wrap = 380
+        self._if_card_labels: list = []
+        self._if_footer_labels: list = []
 
         # One long-lived asyncio loop for GATT sessions, so a connection can stay open.
         self.gatt_loop = asyncio.new_event_loop()
@@ -383,10 +410,12 @@ class BluePulseDesktopApp(ctk.CTk):
         self.tab_packet = self.inspector_tabs.add("Packet Decoder")
         self.tab_finder = self.inspector_tabs.add("Finder")
         self.tab_gatt = self.inspector_tabs.add("GATT Inspector")
+        self.tab_interf = self.inspector_tabs.add("Interference")
 
         self._build_packet_tab()
         self._build_finder_tab()
         self._build_gatt_tab()
+        self._build_interference_tab()
 
         if self.config_data.get("oled"):
             self._apply_oled_colors(True)
@@ -524,6 +553,14 @@ class BluePulseDesktopApp(ctk.CTk):
         self.after(100, self._poll_queue)
 
     def _tick(self):
+        # Seconds right after the scan starts would look like a drop in reception, so they're left out.
+        self.reception.tick(time.time(), self.is_scanning and time.time() - self._scan_started > 5)
+        if self._wifi_wanted():
+            self._maybe_poll_wifi()
+        if self.inspector_tabs.get() == "Interference" and time.time() - self._last_interference >= 2:
+            self._update_interference()
+        if self._meter_win is not None:
+            self._update_meter()
         if self.is_scanning:
             now = time.time()
             with self._lock:
@@ -545,6 +582,8 @@ class BluePulseDesktopApp(ctk.CTk):
             if self.scan_thread is not None and self.scan_thread.is_alive():
                 return  # previous scan is still shutting down
             self.is_scanning = True
+            self.reception.restart()
+            self._scan_started = time.time()
             self.scan_btn.configure(text="Stop Spectrum Scan", fg_color="#A83232", hover_color="#8A2828")
             self.lbl_guidance.configure(text="Listening for Bluetooth LE advertisements…")
             self.scan_thread = threading.Thread(target=self._run_ble_loop, daemon=True)
@@ -581,6 +620,7 @@ class BluePulseDesktopApp(ctk.CTk):
         name = real_name or "Unknown BLE Node"
         uuids = list(adv.service_uuids or []) + list(svc_data.keys())
         now = time.time()
+        self.reception.record(addr, rssi, now)
 
         with self._lock:
             prev = self.devices.get(addr)
@@ -744,6 +784,7 @@ class BluePulseDesktopApp(ctk.CTk):
 
     def select_device(self, address: str):
         self.selected_address = address
+        self.finder_wifi = None
         with self._lock:
             dev = self.devices.get(address)
         if not dev:
@@ -848,6 +889,9 @@ class BluePulseDesktopApp(ctk.CTk):
 
     # ---------------------------------------------------------------- finder
     def _update_finder(self):
+        if self.finder_wifi:
+            self._update_wifi_finder()
+            return
         a = self.selected_address
         with self._lock:
             dev = self.devices.get(a) if a else None
@@ -857,10 +901,34 @@ class BluePulseDesktopApp(ctk.CTk):
         self.finder_name.configure(text=f"Finding {self.display_name(dev)}")
         self.finder_rssi.configure(text=f"{dev.rssi} dBm")
         self.finder_dist.configure(text=f"≈ {dev.estimated_distance_m} m away (rough)")
-        trend = ble.signal_trend(hist, time.time())
+        self._show_trend(ble.signal_trend(hist, time.time()))
+        self._draw_finder_graph(hist, 60)
+
+    def _wifi_target(self):
+        """(network, connected link) for the Wi-Fi network the Finder tab is tracking."""
+        b = self.finder_wifi
+        ap = next((x for x in self.wifi_aps if x.bssid == b), None)
+        own = self.wifi_own if self.wifi_own is not None and self.wifi_own.bssid == b else None
+        return ap, own
+
+    def _update_wifi_finder(self):
+        ap, own = self._wifi_target()
+        hist = list(self.wifi_history.get(self.finder_wifi, []))
+        name = ap.display_name if ap else (own.ssid if own and own.ssid else self.finder_wifi)
+        rssi = own.rssi if own and own.rssi is not None else (ap.rssi if ap else None)
+        self.finder_name.configure(text=f"Finding Wi-Fi “{name}”")
+        self.finder_rssi.configure(text=f"{rssi} dBm" if rssi is not None else "-- dBm")
+        self.finder_dist.configure(text="Your connected network: updates every 2 s" if own else
+                                   "Updates each time Windows rescans (about every 10–60 s). Walk, then pause.")
+        self._show_trend(ble.signal_trend(hist, time.time(), window=6.0 if own else 30.0))
+        self._draw_finder_graph(hist, 180)
+
+    def _show_trend(self, trend: str):
         self.finder_trend.configure(
             text={"WARMER": "▲ Warmer — getting closer", "COLDER": "▼ Colder — moving away"}.get(trend, "• Steady"),
             text_color={"WARMER": "#EF6C00", "COLDER": "#42A5F5"}.get(trend, "gray60"))
+
+    def _draw_finder_graph(self, hist, span: float):
         c = self.finder_canvas
         c.delete("all")
         w = max(c.winfo_width(), 300)
@@ -870,7 +938,7 @@ class BluePulseDesktopApp(ctk.CTk):
             c.create_line(0, y, w, y, fill="#333333")
             c.create_text(4, y - 7, text=f"{level}", fill="#777777", anchor="w", font=("Segoe UI", 8))
         now = time.time()
-        pts = [(w * (1 - (now - t) / 60), h * (1 - (min(max(r + 100, 0), 70)) / 70)) for t, r in hist if now - t <= 60]
+        pts = [(w * (1 - (now - t) / span), h * (1 - (min(max(r + 100, 0), 70)) / 70)) for t, r in hist if now - t <= span]
         if len(pts) >= 2:
             c.create_line(*[v for p in pts for v in p], fill="#42A5F5", width=2)
 
@@ -878,13 +946,429 @@ class BluePulseDesktopApp(ctk.CTk):
         self._beep_finder = bool(self.beep_switch.get())
 
     def _beep_tick(self):
-        if self._beep_finder and winsound is not None and self.selected_address:
-            with self._lock:
-                dev = self.devices.get(self.selected_address)
-            if dev:
-                freq = int(300 + ((min(max(dev.rssi + 100, 0), 70)) / 70) * 1500)
+        if self._beep_finder and winsound is not None:
+            rssi = None
+            if self.finder_wifi:
+                ap, own = self._wifi_target()
+                rssi = own.rssi if own and own.rssi is not None else (ap.rssi if ap else None)
+            elif self.selected_address:
+                with self._lock:
+                    dev = self.devices.get(self.selected_address)
+                rssi = dev.rssi if dev else None
+            if rssi is not None:
+                freq = int(300 + ((min(max(rssi + 100, 0), 70)) / 70) * 1500)
                 threading.Thread(target=lambda: winsound.Beep(freq, 120), daemon=True).start()
         self.after(700, self._beep_tick)
+
+    # ---------------------------------------------------------------- interference sources
+    def _build_interference_tab(self):
+        t = self.tab_interf
+        top = ctk.CTkFrame(t, fg_color="transparent")
+        top.pack(fill="x", padx=8, pady=(8, 0))
+        self.if_level = ctk.CTkLabel(top, text="Interference: —", font=ctk.CTkFont(size=16, weight="bold"), anchor="w")
+        self.if_level.pack(side="left")
+        ctk.CTkButton(top, text="Reception meter", width=120, fg_color="gray35",
+                      command=self.open_reception_meter).pack(side="right")
+        self.if_headline = ctk.CTkLabel(t, text="Looking for sources…", anchor="w", justify="left", wraplength=380)
+        self.if_headline.pack(fill="x", padx=8, pady=(4, 0))
+        self.if_stats = ctk.CTkLabel(t, text="", anchor="w", justify="left", wraplength=380,
+                                     font=ctk.CTkFont(size=11), text_color="gray")
+        self.if_stats.pack(fill="x", padx=8)
+        self.if_notice = ctk.CTkFrame(t, fg_color=("#FFF3CD", "#3A3320"))
+        self.if_notice_lbl = ctk.CTkLabel(self.if_notice, text="", anchor="w", justify="left", wraplength=360,
+                                          font=ctk.CTkFont(size=12))
+        self.if_notice_lbl.pack(fill="x", padx=8, pady=(6, 2))
+        self.if_notice_btn = ctk.CTkButton(self.if_notice, text="Open Location settings", width=170,
+                                           command=lambda: self._open_uri("ms-settings:privacy-location"))
+        self.if_canvas = ctk.CTkCanvas(t, height=120, highlightthickness=0, bg="#1d1e1e")
+        self.if_canvas.pack(fill="x", padx=8, pady=(6, 0))
+        self.if_band_note = ctk.CTkLabel(
+            t, text="Wi-Fi networks on 2.4 GHz (taller = stronger, colored by impact, yours in blue). Bluetooth hops "
+                    "across the whole strip; 37, 38 and 39 are the channels it uses to find and pair devices.",
+            anchor="w", justify="left", wraplength=380, font=ctk.CTkFont(size=11), text_color="gray")
+        self.if_band_note.pack(fill="x", padx=8)
+        self.if_list = ctk.CTkScrollableFrame(t, label_text="Sources, biggest first")
+        self.if_list.pack(fill="both", expand=True, padx=4, pady=(4, 8))
+        self.if_footer = ctk.CTkFrame(self.if_list, fg_color="transparent")
+        suspects = "\n\n".join(f"{name}: {fix}" for name, fix in bi.UNSEEN_SUSPECTS)
+        ctk.CTkLabel(self.if_footer, text="Things no radio app can see", anchor="w",
+                     font=ctk.CTkFont(size=13, weight="bold")).pack(fill="x", padx=6, pady=(8, 2))
+        lbl = ctk.CTkLabel(self.if_footer, text=suspects, anchor="w", justify="left", wraplength=340,
+                           font=ctk.CTkFont(size=11))
+        lbl.pack(fill="x", padx=6)
+        note = ctk.CTkLabel(self.if_footer, text="Computers can't see raw radio energy, so Blue Pulse ranks sources from "
+                                                 "what the Bluetooth and Wi-Fi radios report. Whitelisted devices are left out.",
+                            anchor="w", justify="left", wraplength=340, font=ctk.CTkFont(size=11), text_color="gray")
+        note.pack(fill="x", padx=6, pady=(8, 6))
+        self._if_footer_labels = [lbl, note]
+        self.main_area.bind("<Configure>", self._on_interf_resize, add="+")
+
+    def _on_interf_resize(self, event):
+        """Wrap text to the right-hand panel's share of the window. Measuring the panel itself would let the
+        text push the panel wider and wider. Event sizes are in screen pixels; CTk scales wraplength itself."""
+        scale = getattr(self.main_area, "_get_widget_scaling", lambda: 1.0)() or 1.0
+        width = max(260, int(event.width / scale * 0.42) - 30)
+        if abs(width - self._if_wrap) < 8:
+            return
+        self._if_wrap = width
+        for lbl in (self.if_headline, self.if_stats, self.if_band_note):
+            lbl.configure(wraplength=width)
+        self.if_notice_lbl.configure(wraplength=width - 20)
+        for lbl in self._if_footer_labels:
+            lbl.configure(wraplength=width - 50)
+        for lbl in self._if_card_labels:
+            try:
+                lbl.configure(wraplength=width - 60)
+            except Exception:  # card already rebuilt
+                pass
+
+    def _wifi_wanted(self) -> bool:
+        return self.inspector_tabs.get() == "Interference" or self.finder_wifi is not None
+
+    def _maybe_poll_wifi(self):
+        if self._wifi_busy:
+            return
+        now = time.time()
+        full = now - self._last_wifi_scan >= WIFI_SCAN_S
+        link = self.finder_wifi is not None and now - self._last_wifi_link >= WIFI_LINK_S
+        if not (full or link):
+            return
+        self._wifi_busy = True
+        threading.Thread(target=self._poll_wifi, args=(full,), daemon=True).start()
+
+    def _poll_wifi(self, full: bool):
+        link_text = bi.run_quiet(["netsh", "wlan", "show", "interfaces"])
+        nets_text = bi.run_quiet(["netsh", "wlan", "show", "networks", "mode=bssid"]) if full else None
+        self._post(self._on_wifi, link_text, nets_text, full, time.time())
+
+    def _on_wifi(self, link_text: Optional[str], nets_text: Optional[str], full: bool, now: float):
+        self._wifi_busy = False
+        self._last_wifi_link = now
+        if full:
+            self._last_wifi_scan = now
+        texts = [x for x in (link_text, nets_text) if x is not None]
+        if not texts:
+            self.wifi_status = "none"  # netsh isn't available (not Windows)
+            self.wifi_aps, self.wifi_own = [], None
+        elif any(bi.netsh_needs_location(x) for x in texts):
+            self.wifi_status = "location"
+            self.wifi_aps, self.wifi_own = [], None
+        else:
+            if link_text is not None:
+                self.wifi_own = bi.parse_netsh_interfaces(link_text)
+                own = self.wifi_own
+                if own and own.bssid and own.rssi is not None:
+                    self.wifi_history.setdefault(own.bssid, deque(maxlen=400)).append((now, own.rssi))
+            if full and nets_text is not None:
+                low = nets_text.lower()
+                if "wlansvc" in low or "no wireless interface" in low:
+                    self.wifi_status = "none"
+                    self.wifi_aps = []
+                else:
+                    self.wifi_status = "ok"
+                    self.wifi_aps = bi.parse_netsh_networks(nets_text, now)
+                    own_bssid = self.wifi_own.bssid if self.wifi_own else None
+                    for ap in self.wifi_aps:
+                        if ap.bssid != own_bssid:  # the connected one already has a fresher reading
+                            self.wifi_history.setdefault(ap.bssid, deque(maxlen=400)).append((now, ap.rssi))
+        if self.inspector_tabs.get() == "Interference":
+            self._update_interference()
+
+    def _bluetooth_emitters(self) -> List[bi.BleEmitter]:
+        now = time.time()
+        out = []
+        for d in self._snapshot():
+            if d.is_whitelisted or now - d.last_seen_ts > ACTIVE_WINDOW_S:
+                continue
+            nick = (self.favorites.get(d.address) or {}).get("nickname")
+            if nick:
+                name = nick
+            elif d.has_name:
+                name = d.name
+            elif d.tracker:
+                name = f"{d.tracker} tracker"
+            else:
+                name = f"Unnamed device …{d.address[-5:]}"
+            out.append(bi.BleEmitter(d.address, name, d.rssi, d.interval_ms, False, d.company))
+        return out
+
+    def _update_interference(self):
+        self._last_interference = time.time()
+        report = bi.analyze(self._bluetooth_emitters(), self.wifi_aps, self.wifi_own, self.reception.history(),
+                            time.time())
+        self._last_report = report
+        self.if_level.configure(text=f"Interference: {report.level}", text_color=LEVEL_COLORS.get(report.level))
+        self.if_headline.configure(text=report.headline)
+        stats = []
+        if self.wifi_status == "ok":
+            stats.append(f"{len(report.wifi24)} Wi-Fi network{'' if len(report.wifi24) == 1 else 's'} on 2.4 GHz")
+        stats.append(f"{report.bluetooth_count} Bluetooth device{'' if report.bluetooth_count == 1 else 's'}")
+        if report.reception:
+            stats.append(f"reception {report.reception.percent_of_normal}% of normal")
+        elif not self.is_scanning:
+            stats.append("start the scan to include Bluetooth and reception drops")
+        if report.bursts:
+            stats.append("drops at " + ", ".join(
+                f"{datetime.fromtimestamp(b.start).strftime('%H:%M')} ({bi.format_seconds(b.duration_sec)}, {b.loss_percent}% lost)"
+                for b in report.bursts))
+        self.if_stats.configure(text=" · ".join(stats))
+
+        notice = {
+            "location": "Windows only lists Wi-Fi networks to apps once Location services are on "
+                        "(Settings › Privacy & security › Location, including \"Let desktop apps access your location\"). "
+                        "Blue Pulse doesn't use your location.",
+            "none": "No Wi-Fi adapter found, so only Bluetooth sources are shown.",
+        }.get(self.wifi_status)
+        if notice:
+            self.if_notice_lbl.configure(text=notice)
+            if self.wifi_status == "location":
+                self.if_notice_btn.pack(anchor="e", padx=8, pady=(0, 6))
+            else:
+                self.if_notice_btn.pack_forget()
+            if not self.if_notice.winfo_ismapped():
+                self.if_notice.pack(fill="x", padx=8, pady=(6, 0), before=self.if_canvas)
+        else:
+            self.if_notice.pack_forget()
+
+        self._draw_band_map(report)
+        self._render_sources(report)
+
+    def _draw_band_map(self, report: "bi.SourcesReport"):
+        c = self.if_canvas
+        c.delete("all")
+        w = max(c.winfo_width(), 340)
+        h = int(c.cget("height"))
+        base = h - 30
+        plot_h = base - 6
+
+        def x(mhz):
+            return (mhz - 2400) / 84 * w
+
+        scores = {s.id: s.score for s in report.sources}
+        c.create_rectangle(x(2402), base, x(2480), base + 4, fill="#26474D", outline="")
+        if not report.wifi24:
+            c.create_text(w / 2, base / 2, fill="#777777", font=("Segoe UI", 9),
+                          text="No 2.4 GHz Wi-Fi networks heard" if self.wifi_status == "ok" else "Wi-Fi networks not available")
+        for ap in sorted(report.wifi24, key=lambda a: a.rssi):
+            strength = min(1.0, max(0.06, (ap.rssi + 95) / 65))
+            top = base - plot_h * strength
+            x0, x1 = x(ap.low_mhz), x(ap.high_mhz)
+            span = x1 - x0
+            if ap.bssid in report.own_bssids:
+                color = "#42A5F5"
+            elif f"wifi:{ap.bssid}" in scores:
+                color = IMPACT_COLORS[bi.impact_of(scores[f"wifi:{ap.bssid}"])]
+            else:
+                color = "#777777"
+            c.create_line(x0, base, x0 + span * 0.12, base, x0 + span * 0.16, top, x0 + span * 0.28, top,
+                          x1 - span * 0.28, top, x1 - span * 0.16, top, x1 - span * 0.12, base, x1, base,
+                          fill=color, width=2, smooth=True)
+        c.create_line(0, base, w, base, fill="#555555")
+        for ch, f in bi.BLE_ADVERTISING:
+            c.create_line(x(f), base - 6, x(f), base + 5, fill="#4DD0E1", width=2)
+            c.create_text(min(max(x(f), 8), w - 8), base + 12, text=str(ch), fill="#4DD0E1", font=("Segoe UI", 8))
+        for ch in bi.CLEAN_CHANNELS:
+            best = ch == report.best_channel
+            c.create_text(x(bi.frequency_of_24(ch)), base + 24, text=f"ch {ch} ✓" if best else f"ch {ch}",
+                          fill="#43A047" if best else "#999999", font=("Segoe UI", 8, "bold" if best else "normal"))
+            if best:
+                f = bi.frequency_of_24(ch)
+                c.create_rectangle(x(f - 10), base - plot_h, x(f + 10), base, outline="#43A047", dash=(4, 3))
+
+    def _render_sources(self, report: "bi.SourcesReport"):
+        signature = tuple((s.id, s.impact, s.title) for s in report.sources)
+        if signature != self._src_signature:
+            self._src_signature = signature
+            for widgets in self._src_widgets.values():
+                widgets["card"].destroy()
+            self._src_widgets = {}
+            self._if_card_labels = []
+            self.if_footer.pack_forget()
+            if not report.sources:
+                empty = ctk.CTkLabel(self.if_list, text="No likely sources right now.", text_color="gray")
+                empty.pack(fill="x", padx=6, pady=8)
+                self._src_widgets["_empty"] = {"card": empty}
+            for src in report.sources:
+                self._src_widgets[src.id] = self._build_source_card(src)
+            self.if_footer.pack(fill="x", pady=(4, 0))
+        for src in report.sources:  # same sources: refresh the numbers in place
+            wdg = self._src_widgets.get(src.id)
+            if wdg:
+                wdg["src"] = src
+                wdg["detail"].configure(text=src.detail)
+                wdg["bar"].set(src.score / 100)
+
+    def _build_source_card(self, src: "bi.InterferenceSource") -> dict:
+        card = ctk.CTkFrame(self.if_list)
+        card.pack(fill="x", padx=4, pady=4)
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=8, pady=(6, 0))
+        ctk.CTkLabel(head, text=bi.KIND_LABELS[src.kind], text_color=KIND_COLORS[src.kind],
+                     font=ctk.CTkFont(size=11, weight="bold")).pack(side="left")
+        ctk.CTkLabel(head, text=f"{src.impact.title()} impact", text_color=IMPACT_COLORS[src.impact],
+                     font=ctk.CTkFont(size=11, weight="bold")).pack(side="right")
+        wrap = self._if_wrap - 60
+        title = ctk.CTkLabel(card, text=src.title, anchor="w", justify="left", wraplength=wrap,
+                             font=ctk.CTkFont(size=13, weight="bold"))
+        title.pack(fill="x", padx=8)
+        detail = ctk.CTkLabel(card, text=src.detail, anchor="w", justify="left", wraplength=wrap, font=ctk.CTkFont(size=11))
+        detail.pack(fill="x", padx=8)
+        bar = ctk.CTkProgressBar(card, height=6, progress_color=IMPACT_COLORS[src.impact])
+        bar.set(src.score / 100)
+        bar.pack(fill="x", padx=8, pady=(4, 2))
+        widgets = {"card": card, "detail": detail, "bar": bar, "src": src}
+        buttons = ctk.CTkFrame(card, fg_color="transparent")
+        buttons.pack(fill="x", padx=8, pady=(2, 6))
+        if src.find:
+            label = "Reception meter" if src.find[0] == "reception" else "Find"
+            ctk.CTkButton(buttons, text=label, width=90, command=lambda: self._find_source(widgets["src"])).pack(side="left")
+        fixes = ctk.CTkFrame(card, fg_color="transparent")
+        fix_text = ctk.CTkLabel(fixes, text="\n".join(f"{i}. {f}" for i, f in enumerate(src.fixes, 1)), anchor="w",
+                                justify="left", wraplength=wrap, font=ctk.CTkFont(size=12))
+        fix_text.pack(fill="x")
+        self._if_card_labels += [title, detail, fix_text]
+        if src.actions:
+            row = ctk.CTkFrame(fixes, fg_color="transparent")
+            row.pack(fill="x", pady=(4, 0))
+            for action in src.actions:
+                ctk.CTkButton(row, text=bi.ACTION_LABELS[action], width=60, fg_color="gray35",
+                              command=lambda a=action: self._do_action(a, widgets["src"])).pack(side="left", padx=(0, 6))
+
+        def toggle():
+            self._src_open[src.id] = not self._src_open.get(src.id, False)
+            show()
+
+        def show():
+            if self._src_open.get(src.id):
+                fixes.pack(fill="x", padx=8, pady=(0, 8))
+                fix_btn.configure(text="Hide fixes")
+            else:
+                fixes.pack_forget()
+                fix_btn.configure(text="How to fix")
+
+        fix_btn = ctk.CTkButton(buttons, text="How to fix", width=90, fg_color="transparent", border_width=1,
+                                text_color=("gray10", "gray90"), command=toggle)
+        fix_btn.pack(side="left", padx=(6, 0))
+        show()
+        return widgets
+
+    def _find_source(self, src: "bi.InterferenceSource"):
+        kind, key = src.find
+        if kind == "bluetooth":
+            with self._lock:
+                known = key in self.devices
+            if not known:
+                self._flash("That device hasn't been heard in the last minute.")
+                return
+            self.select_device(key)
+            self.inspector_tabs.set("Finder")
+        elif kind == "wifi":
+            self.finder_wifi = key
+            self._last_wifi_link = 0.0
+            self.inspector_tabs.set("Finder")
+            self._update_finder()
+        else:
+            self.open_reception_meter()
+
+    def _do_action(self, action: str, src: "bi.InterferenceSource"):
+        if action == "wifi_settings":
+            self._open_uri("ms-settings:network-wifi")
+        elif action == "router":
+            gateway = bi.parse_default_gateway(bi.run_quiet(["route", "print", "-4"]) or "")
+            if gateway:
+                webbrowser.open(f"http://{gateway}")
+            else:
+                messagebox.showinfo("Router settings", "Couldn't find your router's address. It's usually printed "
+                                                       "on a label on the router.")
+        elif action == "trust" and src.find:
+            addr = src.find[1]
+            self.whitelist.add(addr)
+            with self._lock:
+                if addr in self.devices:
+                    self.devices[addr].is_whitelisted = True
+            self._save_config()
+            self._flash("Whitelisted: Blue Pulse will leave it out of the interference list.")
+            self._update_interference()
+
+    def _open_uri(self, uri: str):
+        try:
+            if sys.platform == "win32":
+                os.startfile(uri)  # ms-settings: pages
+            else:
+                webbrowser.open(uri)
+        except OSError:
+            messagebox.showinfo(APP_NAME, f"Couldn't open {uri}")
+
+    # ---------------------------------------------------------------- reception meter
+    def open_reception_meter(self):
+        if self._meter_win is not None and self._meter_win.winfo_exists():
+            self._meter_win.focus()
+            return
+        w = ctk.CTkToplevel(self)
+        w.title("Blue Pulse — Reception meter")
+        w.geometry("540x600")
+        pct = ctk.CTkLabel(w, text="—", font=ctk.CTkFont(size=52, weight="bold"))
+        pct.pack(pady=(14, 0))
+        sub = ctk.CTkLabel(w, text="", wraplength=500)
+        sub.pack()
+        canvas = ctk.CTkCanvas(w, height=150, highlightthickness=0, bg="#1d1e1e")
+        canvas.pack(fill="x", padx=14, pady=(10, 2))
+        ctk.CTkLabel(w, text="Last 2 minutes · dashed line is normal · red bars are drops",
+                     font=ctk.CTkFont(size=11), text_color="gray").pack()
+        steps = ("How to hunt with it\n"
+                 "1. Let it settle for a minute so it learns what normal is here.\n"
+                 "2. Turn on something you suspect: run the microwave with a cup of water in it, copy files to a "
+                 "USB 3 drive, switch on a camera or baby monitor.\n"
+                 "3. Watch the bars. A drop that lasts while it's running and recovers when it stops points at the culprit.\n"
+                 "4. On a laptop, carry it toward the suspect. Reception gets worse the closer you get.\n"
+                 "5. Then move your Bluetooth gear away from it, or use the fix in the Interference tab.")
+        ctk.CTkLabel(w, text=steps, justify="left", anchor="w", wraplength=500).pack(fill="x", padx=14, pady=(12, 8))
+
+        def close():
+            self._meter_win = None
+            w.destroy()
+
+        w.protocol("WM_DELETE_WINDOW", close)
+        self._meter_win = w
+        self._meter_widgets = (pct, sub, canvas)
+        self._update_meter()
+
+    def _update_meter(self):
+        w = self._meter_win
+        if w is None or not w.winfo_exists():
+            self._meter_win = None
+            return
+        pct, sub, canvas = self._meter_widgets
+        history = self.reception.history()
+        now_rx = bi.reception_now(history, time.time())
+        if not self.is_scanning:
+            pct.configure(text="—", text_color="gray60")
+            sub.configure(text="Start the spectrum scan to measure reception.")
+        elif now_rx is None:
+            pct.configure(text="—", text_color="gray60")
+            sub.configure(text="Learning what normal looks like here (about a minute)…")
+        else:
+            p = now_rx.percent_of_normal
+            pct.configure(text=f"{p}%", text_color="#43A047" if p >= 80 else ("#F9A825" if p >= 50 else "#E53935"))
+            sub.configure(text=f"of normal reception · {round(now_rx.packets_per_second)} packets a second "
+                               f"(normal {round(now_rx.normal_per_second)})")
+        seconds = [s for s in history if s.valid][-120:]
+        canvas.delete("all")
+        cw = max(canvas.winfo_width(), 400)
+        ch = int(canvas.cget("height"))
+        if not seconds:
+            return
+        normal = now_rx.normal_per_second if now_rx else None
+        top = max(max(s.packets for s in seconds), (normal or 0) * 1.3, 1)
+        slot = cw / 120
+        for i, s in enumerate(seconds):
+            low = normal is not None and s.packets < normal * 0.45
+            bh = max(s.packets / top * ch, 3 if low else 0)  # a silent second still shows as a red stub
+            x0 = cw - (len(seconds) - i) * slot
+            canvas.create_rectangle(x0, ch - bh, x0 + max(slot - 1, 1), ch, fill="#E53935" if low else "#42A5F5", outline="")
+        if normal:
+            y = ch - normal / top * ch
+            canvas.create_line(0, y, cw, y, fill="#BBBBBB", dash=(4, 3))
 
     # ---------------------------------------------------------------- GATT (persistent session)
     def _log(self, text: str):
@@ -1162,6 +1646,7 @@ class BluePulseDesktopApp(ctk.CTk):
             self.devices.clear()
             self.history.clear()
             self.adv_times.clear()
+        self.reception.reset()
         self.selected_address = None
         for b in (self.btn_whitelist, self.btn_fav, self.btn_rename):
             b.configure(state="disabled")
@@ -1226,6 +1711,26 @@ def _self_test() -> str:
     assert "Espressif" in app.packet_textbox.get("1.0", "end"), "company names not loaded"
     app._update_finder()
     app.update()
+
+    # Interference tab: a 2.4 GHz home network, its 5 GHz side and a neighbor.
+    now = time.time()
+    app.wifi_status = "ok"
+    app.wifi_aps = [bi.WifiAp("3c:37:86:5a:10:21", "Shack", 2437, -42, channel_utilization=50, last_seen=now),
+                    bi.WifiAp("3c:37:86:5a:10:22", "Shack", 5745, -50, last_seen=now),
+                    bi.WifiAp("a0:40:a0:7c:33:e8", "Neighbor", 2412, -60, last_seen=now)]
+    app.wifi_own = bi.OwnWifiLink("Shack", "3c:37:86:5a:10:21", 2437, -42)
+    app.inspector_tabs.set("Interference")
+    app._update_interference()
+    app.update()
+    report = app._last_report
+    assert report.sources and report.sources[0].kind == "own_wifi", "interference sources not ranked"
+    assert "Interference:" in app.if_level.cget("text")
+    app._find_source(report.sources[0])
+    assert "Finding Wi-Fi" in app.finder_name.cget("text"), "Wi-Fi finder didn't open"
+    app.open_reception_meter()
+    app._update_meter()
+    app.update()
+    app._meter_win.destroy()
     result = f"SELF-TEST OK {APP_VERSION} {FLAVOR} {DATA_DIR} devices={len(app.devices)}"
     app.is_scanning = False
     app.destroy()

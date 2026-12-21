@@ -20,32 +20,48 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.stpaulmesh.bluepulse.domain.FindTarget
+import com.stpaulmesh.bluepulse.domain.FixAction
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val tabs = listOf(
     Tab("scan", "Scan", Icons.Filled.Search),
+    // "Interference" doesn't fit under the icon with five tabs on a phone.
+    Tab("interference", "Noise", InterferenceIcon),
     Tab("trackers", "Trackers", Icons.Filled.Warning),
     Tab("beacon", "Beacon", Icons.AutoMirrored.Filled.Send),
     Tab("settings", "Settings", Icons.Filled.Settings)
 )
 
-/** Simple screen switcher: four tabs, plus device, finder, GATT, terminal and paired screens on top. */
+/** Things only the activity can do: open system settings and the browser, ask for Location. */
+data class SystemActions(
+    val openWifiSettings: () -> Unit = {},
+    val openUrl: (String) -> Unit = {},
+    val requestWifiAccess: () -> Unit = {},
+    val openLocationSettings: () -> Unit = {}
+)
+
+/** Simple screen switcher: five tabs, plus device, finder, GATT, terminal, paired and meter screens on top. */
 @Composable
 fun BluePulseRoot(
     viewModel: MainViewModel,
     withBluetooth: (() -> Unit) -> Unit,
     onExportCsv: () -> Unit,
     onOpenMap: (Double, Double, String) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    system: SystemActions = SystemActions()
 ) {
     var route by rememberSaveable { mutableStateOf("scan") }
+    // Where Back goes from the finder: the device screen, or the interference list.
+    var finderBack by rememberSaveable { mutableStateOf("scan") }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
 
@@ -81,7 +97,10 @@ fun BluePulseRoot(
                         if (!viewModel.pair(address)) onMessage("Android didn't start pairing. Try from Bluetooth settings.")
                     }
                 },
-                onFind = { route = "finder:$address" },
+                onFind = {
+                    finderBack = "device:$address"
+                    route = "finder:$address"
+                },
                 onInspectGatt = {
                     withBluetooth {
                         viewModel.connectGatt(address)
@@ -93,14 +112,15 @@ fun BluePulseRoot(
 
         route.startsWith("finder:") -> {
             val address = route.removePrefix("finder:")
-            BackHandler { route = "device:$address" }
+            val back = finderBack.takeIf { it == "interference" } ?: "device:$address"
+            BackHandler { route = back }
             FinderScreen(
                 address = address,
                 device = state.devices.firstOrNull { it.address == address },
                 favorite = favorites[address],
                 isScanning = state.isScanning,
                 onStartScanning = startScan,
-                onBack = { route = "device:$address" },
+                onBack = { route = back },
                 playTone = viewModel::playTone,
                 stopTone = viewModel::stopTone,
                 onOpenMap = onOpenMap
@@ -152,6 +172,74 @@ fun BluePulseRoot(
                 gatt = viewModel.gatt,
                 title = state.devices.firstOrNull { it.address == address }?.displayName ?: address,
                 onBack = { route = "gatt:$address" }
+            )
+        }
+
+        route.startsWith("wififinder:") -> {
+            val bssid = route.removePrefix("wififinder:")
+            val wifi by viewModel.wifiState.collectAsStateWithLifecycle()
+            DisposableEffect(Unit) {
+                viewModel.acquireWifi(fast = true)
+                onDispose { viewModel.releaseWifi(fast = true) }
+            }
+            BackHandler { route = "interference" }
+            WifiFinderScreen(
+                bssid = bssid,
+                ap = wifi.aps.firstOrNull { it.bssid.equals(bssid, ignoreCase = true) },
+                connected = wifi.own?.bssid?.equals(bssid, ignoreCase = true) == true,
+                throttled = wifi.throttled,
+                onBack = { route = "interference" },
+                playTone = viewModel::playTone,
+                stopTone = viewModel::stopTone
+            )
+        }
+
+        route == "meter" -> {
+            BackHandler { route = "interference" }
+            ReceptionMeterScreen(
+                history = viewModel::receptionHistory,
+                isScanning = state.isScanning,
+                onStartScanning = startScan,
+                onBack = { route = "interference" }
+            )
+        }
+
+        route == "interference" -> {
+            val report by viewModel.interference.collectAsStateWithLifecycle()
+            val wifi by viewModel.wifiState.collectAsStateWithLifecycle()
+            DisposableEffect(Unit) {
+                viewModel.acquireWifi(fast = false)
+                onDispose { viewModel.releaseWifi(fast = false) }
+            }
+            InterferenceScreen(
+                report = report,
+                wifi = wifi,
+                isScanning = state.isScanning,
+                onStartScanning = startScan,
+                onFind = { target ->
+                    when (target) {
+                        is FindTarget.Bluetooth -> {
+                            finderBack = "interference"
+                            route = "finder:${target.address}"
+                        }
+                        is FindTarget.Wifi -> route = "wififinder:${target.bssid}"
+                        FindTarget.Reception -> route = "meter"
+                    }
+                },
+                onAction = { action, source ->
+                    when (action) {
+                        FixAction.OPEN_WIFI_SETTINGS -> system.openWifiSettings()
+                        FixAction.OPEN_ROUTER_PAGE -> viewModel.routerUrl()?.let(system.openUrl)
+                            ?: onMessage("Couldn't find your router's address. It's usually printed on a label on the router.")
+                        FixAction.MARK_TRUSTED -> {
+                            (source.find as? FindTarget.Bluetooth)?.let { viewModel.setTrusted(it.address, true) }
+                            onMessage("Marked as yours. Blue Pulse will leave it out of the interference list.")
+                        }
+                    }
+                },
+                onAllowWifi = system.requestWifiAccess,
+                onOpenLocationSettings = system.openLocationSettings,
+                bottomBar = bottomBar
             )
         }
 
@@ -222,7 +310,8 @@ fun BluePulseRoot(
             onOpenDevice = { route = "device:$it" },
             onOpenPaired = { withBluetooth { route = "paired" } },
             onExport = onExportCsv,
-            bottomBar = bottomBar
+            bottomBar = bottomBar,
+            onOpenInterference = { route = "interference" }
         )
     }
 }
