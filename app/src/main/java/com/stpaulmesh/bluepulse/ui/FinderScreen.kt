@@ -58,22 +58,27 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.data.ScanManager
+import com.stpaulmesh.bluepulse.data.WifiScanner
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.DirectionConfidence
 import com.stpaulmesh.bluepulse.domain.DirectionEstimator
 import com.stpaulmesh.bluepulse.domain.DirectionFix
 import com.stpaulmesh.bluepulse.domain.SignalTrend
 import com.stpaulmesh.bluepulse.domain.Trend
+import com.stpaulmesh.bluepulse.domain.WifiAp
+import com.stpaulmesh.bluepulse.domain.WifiBand
 import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
 import com.stpaulmesh.bluepulse.ui.theme.LevelLow
 import com.stpaulmesh.bluepulse.ui.theme.LevelMedium
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import java.text.DateFormat
 import java.util.Date
@@ -82,7 +87,6 @@ import kotlin.math.roundToInt
 
 private const val BINS = 24
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FinderScreen(
     address: String,
@@ -95,21 +99,115 @@ fun FinderScreen(
     stopTone: () -> Unit,
     onOpenMap: (Double, Double, String) -> Unit
 ) {
+    val analyzer = remember { AdvancedInterferenceAnalyzer() }
+    SignalFinder(
+        title = "Find ${device?.displayName ?: favorite?.nickname ?: address}",
+        key = address,
+        samples = ScanManager.samples,
+        initialHistory = remember(address) { ScanManager.rssiHistory(address) },
+        initialRssi = device?.rssi,
+        isScanning = isScanning,
+        onStartScanning = onStartScanning,
+        onBack = onBack,
+        playTone = playTone,
+        stopTone = stopTone,
+        distance = { analyzer.calculateDistance(it) }
+    ) {
+        if (favorite != null && favorite.lat != null && favorite.lon != null) {
+            Card(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Last seen location", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(favorite.lastSeenMs)),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    OutlinedButton(onClick = {
+                        onOpenMap(favorite.lat, favorite.lon, favorite.nickname ?: device?.displayName ?: address)
+                    }) { Text("Open map") }
+                }
+            }
+        }
+    }
+}
+
+/** Finds a Wi-Fi router or access point the same way: direction sweep, warmer/colder and signal graph. */
+@Composable
+fun WifiFinderScreen(
+    bssid: String,
+    ap: WifiAp?,
+    connected: Boolean,
+    throttled: Boolean,
+    onBack: () -> Unit,
+    playTone: (Int) -> Unit,
+    stopTone: () -> Unit
+) {
+    SignalFinder(
+        title = "Find “${ap?.displayName ?: bssid}”",
+        key = WifiScanner.key(bssid),
+        samples = WifiScanner.samples,
+        initialHistory = remember(bssid) { WifiScanner.history(bssid) },
+        initialRssi = ap?.rssi,
+        isScanning = true,
+        onStartScanning = {},
+        onBack = onBack,
+        playTone = playTone,
+        stopTone = stopTone,
+        distance = null,
+        notice = if (connected) {
+            "This is the network this phone is connected to, so the reading updates every few seconds. " +
+                "Wi-Fi readings come in more slowly than Bluetooth ones: take about 30 seconds for a full sweep."
+        } else {
+            "Android lets apps scan for Wi-Fi only four times every two minutes, so this reading updates slowly. " +
+                "Walk a few steps, then wait for it to change." +
+                (if (throttled) " For live readings, turn off Settings › Developer options › Wi-Fi scan throttling." else "")
+        }
+    ) {
+        ap?.let {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Network", style = MaterialTheme.typography.titleSmall)
+                    Text("Channel ${it.channel} (${WifiBand.bandLabel(it.frequencyMhz)}) · ${it.widthMhz} MHz wide", style = MaterialTheme.typography.bodySmall)
+                    Text("BSSID: ${it.bssid}", style = MaterialTheme.typography.bodySmall)
+                    it.channelUtilization?.let { u -> Text("Channel busy: $u%", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SignalFinder(
+    title: String,
+    key: String,
+    samples: Flow<RssiPoint>,
+    initialHistory: List<RssiPoint>,
+    initialRssi: Int?,
+    isScanning: Boolean,
+    onStartScanning: () -> Unit,
+    onBack: () -> Unit,
+    playTone: (Int) -> Unit,
+    stopTone: () -> Unit,
+    distance: ((Int) -> Double)?,
+    notice: String? = null,
+    extra: @Composable () -> Unit = {}
+) {
     val context = LocalContext.current
     val sensor = remember { HeadingSensor(context) }
     val heading by sensor.heading.collectAsStateWithLifecycle()
     val estimator = remember { DirectionEstimator(binCount = BINS) }
     val trend = remember { SignalTrend() }
-    val analyzer = remember { AdvancedInterferenceAnalyzer() }
 
     var sweeping by remember { mutableStateOf(false) }
     var fix by remember { mutableStateOf<DirectionFix?>(null) }
     var covered by remember { mutableStateOf(BooleanArray(BINS)) }
-    var latestRssi by remember { mutableStateOf(device?.rssi) }
+    var latestRssi by remember { mutableStateOf(initialRssi) }
     var trendNow by remember { mutableStateOf(Trend.STEADY) }
     var audioOn by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
-    val history = remember { mutableStateListOf<RssiPoint>().apply { addAll(ScanManager.rssiHistory(address)) } }
+    val history = remember { mutableStateListOf<RssiPoint>().apply { addAll(initialHistory) } }
 
     // Sensors on while this screen is visible; keep portrait so the arrow matches the screen.
     DisposableEffect(Unit) {
@@ -124,8 +222,8 @@ fun FinderScreen(
         }
     }
 
-    LaunchedEffect(address) {
-        ScanManager.samples.filter { it.address == address }.collect { s ->
+    LaunchedEffect(key) {
+        samples.filter { it.address == key }.collect { s ->
             latestRssi = s.rssi
             trend.add(s.timeMs, s.rssi)
             history.add(s)
@@ -155,7 +253,7 @@ fun FinderScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Find ${device?.displayName ?: favorite?.nickname ?: address}") },
+                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 }
@@ -176,6 +274,12 @@ fun FinderScreen(
                         Text("Scanning is off.", Modifier.weight(1f))
                         Button(onClick = onStartScanning) { Text("Start Monitor") }
                     }
+                }
+            }
+
+            notice?.let {
+                Card(Modifier.fillMaxWidth()) {
+                    Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
                 }
             }
 
@@ -226,7 +330,12 @@ fun FinderScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(latestRssi?.let { "$it dBm" } ?: "No signal yet", style = MaterialTheme.typography.headlineMedium)
-                            latestRssi?.let { Text("≈ ${analyzer.calculateDistance(it)} m away (rough)", style = MaterialTheme.typography.bodyMedium) }
+                            latestRssi?.let { r ->
+                                Text(
+                                    distance?.let { "≈ ${it(r)} m away (rough)" } ?: "Stronger (closer to 0) means closer",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
                         }
                         val trendColor = when (trendNow) {
                             Trend.WARMER -> LevelHigh
@@ -259,22 +368,7 @@ fun FinderScreen(
                 }
             }
 
-            if (favorite != null && favorite.lat != null && favorite.lon != null) {
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Last seen location", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(favorite.lastSeenMs)),
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        OutlinedButton(onClick = {
-                            onOpenMap(favorite.lat, favorite.lon, favorite.nickname ?: device?.displayName ?: address)
-                        }) { Text("Open map") }
-                    }
-                }
-            }
+            extra()
         }
     }
 }

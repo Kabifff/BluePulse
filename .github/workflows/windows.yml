@@ -25,6 +25,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Run tests
+        run: python -m unittest discover tests
+
       - name: Build installed and portable EXEs
         shell: pwsh
         run: |
@@ -35,6 +38,7 @@ jobs:
             New-Item -ItemType Directory -Force "build\$flavor" | Out-Null
             Copy-Item bluepulse_desktop.py "build\$flavor\"
             Copy-Item bluepulse_ble.py "build\$flavor\"
+            Copy-Item bluepulse_interference.py "build\$flavor\"
             Set-Content "build\$flavor\bluepulse_flavor.py" "FLAVOR = `"$flavor`""
           }
           pyinstaller @common --onedir --name BluePulse --workpath build\work-installed --specpath build build\installed\bluepulse_desktop.py
