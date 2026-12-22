@@ -27,9 +27,13 @@ import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
+import com.stpaulmesh.bluepulse.data.KeyFinders
 import com.stpaulmesh.bluepulse.data.LinkRssiMonitor
 import com.stpaulmesh.bluepulse.data.LinkState
+import com.stpaulmesh.bluepulse.data.LocationHelper
 import com.stpaulmesh.bluepulse.data.Macro
+import com.stpaulmesh.bluepulse.data.NfcStatus
+import com.stpaulmesh.bluepulse.data.NfcTagReader
 import com.stpaulmesh.bluepulse.data.PairedDeviceInfo
 import com.stpaulmesh.bluepulse.data.PairedDeviceManager
 import com.stpaulmesh.bluepulse.data.RadioKind
@@ -40,14 +44,21 @@ import com.stpaulmesh.bluepulse.data.TrackerSoundPlayer
 import com.stpaulmesh.bluepulse.data.WifiScanner
 import com.stpaulmesh.bluepulse.data.WifiState
 import com.stpaulmesh.bluepulse.domain.BleEmitter
+import com.stpaulmesh.bluepulse.domain.FoundTag
 import com.stpaulmesh.bluepulse.domain.InterferenceSourceAnalyzer
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
+import com.stpaulmesh.bluepulse.domain.MakerApp
+import com.stpaulmesh.bluepulse.domain.MakerApps
+import com.stpaulmesh.bluepulse.domain.SafePlace
 import com.stpaulmesh.bluepulse.domain.SourcesReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
 import com.stpaulmesh.bluepulse.hid.HidDeviceController
 import com.stpaulmesh.bluepulse.service.BleBackgroundService
+import com.stpaulmesh.bluepulse.tile.TileAccess
+import com.stpaulmesh.bluepulse.tile.TileAccessProvider
+import com.stpaulmesh.bluepulse.tile.TileAccountState
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import com.stpaulmesh.bluepulse.update.AppUpdater
 import com.stpaulmesh.bluepulse.update.UpdateState
@@ -108,6 +119,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val audioRules: StateFlow<Map<String, AudioRule>> = settings.audioRules
     val pairedDevices: StateFlow<List<PairedDeviceInfo>> = pairedManager.devices
     val connectionEvents: StateFlow<List<ConnectionEvent>> = connectionStore.events
+    private val foundTagStore = (app as BluePulseApp).foundTags
+    val foundTags: StateFlow<List<FoundTag>> = foundTagStore.tags
+    val safePlaces: StateFlow<List<SafePlace>> = settings.safePlaces
+    val keyFindersConnected: StateFlow<Set<String>> = KeyFinders.connected
+
+    /** Null in the store build. In the GitHub build: ring your own Tiles after one Tile sign-in. */
+    val tileAccess: TileAccess? = TileAccessProvider.create(app)
+    val tileAccount: StateFlow<TileAccountState> = tileAccess?.state ?: MutableStateFlow(TileAccountState())
 
     private val _toolMessage = MutableStateFlow<String?>(null)
     /** One-shot messages from the tools (tracker sound, device manager); the UI shows and clears them. */
@@ -229,18 +248,96 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun playTrackerSound(address: String) {
         if (ringing) return
         _toolMessage.value = "Connecting to the tracker…"
-        val type = uiState.value.devices.firstOrNull { it.address == address }?.trackerType
-            ?: settings.favorite(address)?.trackerType?.let { n -> TrackerType.entries.firstOrNull { it.name == n } }
+        val type = settings.favorite(address)?.trackerType?.let { n -> TrackerType.entries.firstOrNull { it.name == n } }
+            ?: uiState.value.devices.firstOrNull { it.address == address }?.trackerType
             ?: TrackerType.UNKNOWN_TRACKER
         ringing = true
         viewModelScope.launch {
             try {
-                _toolMessage.value = trackerSound.playSound(address, type)
+                _toolMessage.value = when {
+                    type == TrackerType.KEY_FINDER -> KeyFinders.ring(address)
+                    // Your own Tile, with its key from the Tile account: ring it properly. Someone
+                    // else's Tile gets the standard "play sound" command below.
+                    type == TrackerType.TILE && tileAccount.value.signedIn && settings.favorite(address)?.owned == true ->
+                        tileAccess?.ring(address) ?: trackerSound.playSound(address, type)
+                    else -> trackerSound.playSound(address, type)
+                }
             } finally {
                 ringing = false
             }
         }
     }
+
+    // Tile account (GitHub build)
+    fun signInToTile(email: String, password: String) {
+        val access = tileAccess ?: return
+        viewModelScope.launch {
+            if (access.signIn(email, password)) {
+                val n = access.state.value.tiles.size
+                _toolMessage.value = "Signed in. Saved the keys for $n Tile${if (n == 1) "" else "s"}; your password wasn't kept."
+            }
+        }
+    }
+
+    fun signOutOfTile() {
+        tileAccess?.signOut()
+        _toolMessage.value = "Signed out. The Tile keys are deleted from this phone."
+    }
+
+    // Key finders: stay connected so they beep when you walk away and their button rings the phone
+    fun setKeyFinderWatch(address: String, enabled: Boolean) {
+        KeyFinders.setWatch(address, enabled)
+        if (enabled && !uiState.value.isScanning) {
+            _toolMessage.value = "It connects when you start scanning, and stays connected while the scan runs."
+        }
+    }
+
+    // Tracker makers' apps
+    /** The maker apps for [type] that are installed on this phone. */
+    fun installedMakerApps(type: TrackerType): List<MakerApp> =
+        MakerApps.forType(type).filter { app.packageManager.getLaunchIntentForPackage(it.packageName) != null }
+
+    fun openMakerApp(maker: MakerApp): Boolean {
+        val intent = app.packageManager.getLaunchIntentForPackage(maker.packageName) ?: return false
+        return runCatching {
+            app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
+
+    // Safe places for the left-behind warning
+    fun addSafePlaceHere(name: String, radiusM: Int) {
+        val here = LocationHelper.lastKnown(app)
+        if (here == null) {
+            _toolMessage.value = "Couldn't get this phone's location. Allow Location for Blue Pulse, turn Location on, and try again."
+            return
+        }
+        val label = name.trim().ifEmpty { "Safe place ${safePlaces.value.size + 1}" }
+        settings.addSafePlace(SafePlace(label.take(30), here.lat, here.lon, radiusM))
+        _toolMessage.value = "Saved \"$label\". No left-behind warnings within $radiusM m of here."
+    }
+
+    fun removeSafePlace(place: SafePlace) = settings.removeSafePlace(place)
+
+    // Found trackers, read by NFC tap
+    fun nfcStatus(): NfcStatus = NfcTagReader.status(app)
+
+    /** Called on a binder thread by NFC reader mode. */
+    fun onNfcTag(tag: android.nfc.Tag) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val url = runCatching { NfcTagReader.readLink(tag) }.getOrNull()
+            if (url == null) {
+                _toolMessage.value = "That tag doesn't hold a web link. Hold the phone on the tracker's NFC spot (the white side of an AirTag) and keep still."
+                return@launch
+            }
+            val where = LocationHelper.lastKnown(app)
+            val added = foundTagStore.add(FoundTag(url, System.currentTimeMillis(), where?.lat, where?.lon))
+            _toolMessage.value = if (added) "Tracker saved. Tap \"Open page\" to see its serial number." else "Already saved."
+        }
+    }
+
+    fun setFoundTagNote(timeMs: Long, note: String) = foundTagStore.setNote(timeMs, note)
+    fun removeFoundTag(timeMs: Long) = foundTagStore.remove(timeMs)
 
     // My trackers
     fun claimTracker(address: String, nickname: String, type: TrackerType) {
@@ -252,14 +349,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Opens the Tile app, which can ring your own Tile. Returns false when it isn't installed. */
     fun openTileApp(): Boolean {
-        val intent = app.packageManager.getLaunchIntentForPackage(TILE_APP_PACKAGE) ?: return false
+        val intent = app.packageManager.getLaunchIntentForPackage(MakerApps.TILE) ?: return false
         return runCatching {
             app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
             true
         }.getOrDefault(false)
     }
 
-    fun hasTileApp(): Boolean = app.packageManager.getLaunchIntentForPackage(TILE_APP_PACKAGE) != null
+    fun hasTileApp(): Boolean = app.packageManager.getLaunchIntentForPackage(MakerApps.TILE) != null
 
     // Direct-connection signal for the finder
     fun isConnectedToPhone(address: String): Boolean = linkMonitor.isConnectedToPhone(address)
@@ -357,4 +454,3 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 }
 
-private const val TILE_APP_PACKAGE = "com.thetileapp.tile"

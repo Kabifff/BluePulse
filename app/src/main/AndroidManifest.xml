@@ -19,8 +19,11 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- "Found a tracker": read the link in a tracker's NFC chip by tapping it. -->
+    <uses-permission android:name="android.permission.NFC" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
     <!-- Lets "Send via Bluetooth" find the system Bluetooth share target on Android 11+ -->
     <queries>
@@ -28,8 +31,11 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="*/*" />
         </intent>
-        <!-- To offer "Ring in Tile app" for your own Tile when the Tile app is installed. -->
+        <!-- To offer "Ring in Tile app", "Open in Find Hub" and so on for your own trackers, when those apps are installed. -->
         <package android:name="com.thetileapp.tile" />
+        <package android:name="com.life360.android.safetymapd" />
+        <package android:name="com.samsung.android.oneconnect" />
+        <package android:name="com.google.android.apps.adm" />
     </queries>
 
     <application
@@ -66,6 +72,11 @@
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
+
+        <!-- Stop button on the "here's your phone" notification (a key finder's button rings the phone). -->
+        <receiver
+            android:name=".service.PhoneRingerStopReceiver"
+            android:exported="false" />
 
         <service
             android:name=".service.MonitorTileService"

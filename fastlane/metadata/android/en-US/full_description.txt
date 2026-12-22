@@ -29,10 +29,12 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 
 <b>Trackers</b>
 <ul>
-<li>Detects Apple Find My, Samsung SmartTag and Tile trackers</li>
+<li>Detects Apple Find My, Google Find Hub, Samsung SmartTag, Tile and key-finder tags, and AirTag battery level</li>
 <li>"Following you" alert when one stays near you for about ten minutes or turns up in three places</li>
 <li>Find any tracker with the arrow, follow it when it changes its Bluetooth address, and ring it when the tracker allows it</li>
-<li>My trackers: save your own Tile (on your wallet or keys) and walk to it with the arrow, even while the Tile app is connected to it</li>
+<li>My trackers: save your own Tile or key finder and walk to it with the arrow, even while the Tile app is connected</li>
+<li>Key finders: ring them, have them beep when you walk away, ring the phone from their button</li>
+<li>Found a tracker? Tap it (NFC) to save its link, time and place and see its serial number</li>
 <li>Tracker history kept on the phone</li>
 </ul>
 
@@ -48,7 +50,7 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <ul>
 <li>Paired device manager: connect or disconnect audio, battery level, audio codec, unpair</li>
 <li>Connection history, and per-device media volume and "press play" when a device connects</li>
-<li>Left-behind alert when a favorite drops out of range</li>
+<li>Left-behind alert, with safe places like home and work</li>
 <li>Classic Bluetooth serial (SPP) terminal with macros, hex view and repeat</li>
 <li>Use the phone as a Bluetooth keyboard, mouse and media remote</li>
 <li>Bluetooth adapter details, a Quick Settings tile, and sending files over Bluetooth</li>

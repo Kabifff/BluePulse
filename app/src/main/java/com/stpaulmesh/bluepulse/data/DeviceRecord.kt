@@ -12,6 +12,7 @@ package com.stpaulmesh.bluepulse.data
 import com.stpaulmesh.bluepulse.decoder.BeaconInfo
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
+import com.stpaulmesh.bluepulse.domain.TrackerBattery
 import com.stpaulmesh.bluepulse.domain.TrackerType
 
 enum class RadioKind(val label: String) { LE("Bluetooth LE"), CLASSIC("Classic Bluetooth") }
@@ -37,7 +38,9 @@ data class DeviceRecord(
     val advIntervalMs: Long? = null,
     val isFavorite: Boolean = false,
     val nickname: String? = null,
-    val classicType: String? = null
+    val classicType: String? = null,
+    /** Rough battery level, for trackers that broadcast it (Apple Find My items). */
+    val battery: TrackerBattery? = null
 ) {
     val displayName: String
         get() = nickname?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "Unknown Node"

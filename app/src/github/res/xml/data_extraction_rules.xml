@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backups and phone-to-phone transfer (Android 12 and newer): everything except the Tile keys. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="bluepulse_tile_keys.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="bluepulse_tile_keys.xml" />
+    </device-transfer>
+</data-extraction-rules>

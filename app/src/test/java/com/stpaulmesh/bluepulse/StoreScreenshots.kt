@@ -9,7 +9,13 @@
  */
 package com.stpaulmesh.bluepulse
 
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
+import android.nfc.NfcAdapter
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import androidx.activity.ComponentActivity
@@ -37,6 +43,9 @@ import com.stpaulmesh.bluepulse.data.WifiState
 import com.stpaulmesh.bluepulse.data.WifiStatus
 import com.stpaulmesh.bluepulse.decoder.BeaconInfo
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
+import com.stpaulmesh.bluepulse.domain.FoundTag
+import com.stpaulmesh.bluepulse.domain.MakerApps
+import com.stpaulmesh.bluepulse.domain.TrackerBattery
 import com.stpaulmesh.bluepulse.domain.GeoPoint
 import com.stpaulmesh.bluepulse.domain.OwnWifiLink
 import com.stpaulmesh.bluepulse.domain.ReceptionMeter
@@ -88,12 +97,14 @@ class StoreScreenshots {
         address: String, name: String?, rssi: Int, company: String?, companyId: Int, firstMin: Long, seen: Int,
         tracker: TrackerType = TrackerType.STANDARD_BLE, nickname: String? = null, favorite: Boolean = false,
         beacon: BeaconInfo? = null, kind: RadioKind = RadioKind.LE, interval: Long? = 100, follower: Boolean = false,
+        battery: TrackerBattery? = null,
     ) = DeviceRecord(
         address = address, name = name, rssi = rssi, txPower = -12,
         estimatedDistanceMeters = AdvancedInterferenceAnalyzer().calculateDistance(rssi),
         rawHex = packet(name, companyId), trackerType = tracker, firstSeenMs = now - firstMin * min, lastSeenMs = now - 2_000,
         seenCount = seen, isConnectable = beacon == null && !tracker.isTracker, isTrusted = false, possibleFollower = follower,
         kind = kind, companyName = company, beacon = beacon, advIntervalMs = interval, isFavorite = favorite, nickname = nickname,
+        battery = battery,
     )
 
     private fun seed() {
@@ -101,7 +112,8 @@ class StoreScreenshots {
             device("C4:7B:21:9E:04:5A", "Galaxy Buds2 Pro", -48, "Samsung Electronics Co. Ltd.", 0x0075, 42, 1870),
             device("F2:11:8C:3D:7E:90", null, -55, "Tile, Inc.", 0x00FE, 38, 1215, TrackerType.TILE, nickname = "Car keys", favorite = true),
             device("EA:42:0F:61:B3:2C", "JBL Flip 6", -61, "Harman International", 0x0057, 40, 1544),
-            device("D8:3A:7C:55:19:E1", null, -66, "Apple, Inc.", 0x004C, 27, 640, TrackerType.AIR_TAG, interval = 2000, follower = true),
+            device("D8:3A:7C:55:19:E1", null, -66, "Apple, Inc.", 0x004C, 27, 640, TrackerType.AIR_TAG, interval = 2000, follower = true,
+                battery = TrackerBattery.LOW),
             device("5C:E9:1B:20:AF:07", "Pixel Watch 2", -69, "Google", 0x00E0, 41, 1690),
             device("00:1B:66:A4:C2:38", "Kitchen thermometer", -74, "Nordic Semiconductor ASA", 0x0059, 33, 980,
                 beacon = BeaconInfo.EddystoneTlm(2950, 21.5, 48_211, 86_400.0)),
@@ -126,10 +138,36 @@ class StoreScreenshots {
         })
 
         // The car keys' Tile is the user's own, so it's listed under "My trackers".
+        // A key finder on the gym bag, set to beep if the phone walks away.
+        val backpack = "FF:23:10:AB:4C:01"
         ApplicationProvider.getApplicationContext<BluePulseApp>().settings.apply {
             claimTracker(keys, "Car keys", TrackerType.TILE.name)
             markFavoriteSeen(keys, now - 2_000, 44.9537, -93.0900)
+            claimTracker(backpack, "Gym bag", TrackerType.KEY_FINDER.name)
+            markFavoriteSeen(backpack, now - 25 * min, 44.9537, -93.0900)
+            setWatch(backpack, true)
         }
+
+        // The Tile app is installed, so "Ring in Tile app" shows for the car keys.
+        val ctx = ApplicationProvider.getApplicationContext<BluePulseApp>()
+        val pm = shadowOf(ctx.packageManager)
+        listOf(Intent.CATEGORY_INFO, Intent.CATEGORY_LAUNCHER).forEach { cat ->
+            pm.addResolveInfoForIntent(
+                Intent(Intent.ACTION_MAIN).addCategory(cat).setPackage(MakerApps.TILE),
+                ResolveInfo().apply { activityInfo = ActivityInfo().apply { packageName = MakerApps.TILE; name = "${MakerApps.TILE}.Main" } }
+            )
+        }
+        pm.addActivityIfNotPresent(ComponentName(MakerApps.TILE, "${MakerApps.TILE}.Main"))
+
+        // An NFC phone, and one tracker read by tapping it earlier.
+        pm.setSystemFeature(PackageManager.FEATURE_NFC, true)
+        runCatching { NfcAdapter.getDefaultAdapter(ctx)?.let { shadowOf(it).setEnabled(true) } }
+        ctx.foundTags.add(
+            FoundTag(
+                "https://found.apple.com/airtag?pid=5500&b=00&pt=004c&fv=00100e10&dg=00&z=00&pi=8f3c1d",
+                now - 40 * min, 44.9466, -93.1094, note = "H6WK2LNQ0P3R"
+            )
+        )
 
         // A tracker seen on a few outings (downtown, Cathedral Hill, Highland Park).
         val tags = ScanManager.trackerHistory
@@ -181,9 +219,10 @@ class StoreScreenshots {
     }
 
     /** [store] false: a check picture for the build folder, not the store listing. */
-    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, steps: () -> Unit = {}) {
+    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, before: () -> Unit = {}, steps: () -> Unit = {}) {
         assumeTrue("Run with -Pbp.shots", System.getProperty("bp.shots") == "on")
         seed()
+        before()
         val app = ApplicationProvider.getApplicationContext<BluePulseApp>()
         val vm = ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainViewModel::class.java)
         compose.setContent {
@@ -200,7 +239,16 @@ class StoreScreenshots {
         compose.waitForIdle()
         val root = compose.activity.window.decorView
         val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
-        root.draw(android.graphics.Canvas(bmp))
+        val canvas = android.graphics.Canvas(bmp)
+        root.draw(canvas)
+        // An open dialog is its own window: draw it on top, centered, over a dimmed screen.
+        org.robolectric.shadows.ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView?.let { d ->
+            canvas.drawColor(0x99000000.toInt())
+            canvas.save()
+            canvas.translate((root.width - d.width) / 2f, (root.height - d.height) / 2f)
+            d.draw(canvas)
+            canvas.restore()
+        }
         val dir = File(System.getProperty("user.dir"), if (store) "../fastlane/metadata/android/en-US/images/phoneScreenshots" else "build/screens").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -270,4 +318,35 @@ class StoreScreenshots {
     @Test fun c2_meter() = shoot("c2_meter", store = false) { interference(); open("Reception meter") }
     @Test fun c3_wifi_finder() = shoot("c3_wifi_finder", store = false) { interference(); open("Find") }
     @Test fun c4_light() = shoot("c4_light", dark = false, store = false) { interference() }
+    @Test fun c5_my_trackers() = shoot("c5_my_trackers", store = false) {
+        tab("Trackers")
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Nearby right now", substring = true))
+        compose.waitForIdle()
+    }
+    @Test fun c6_found_tag() = shoot("c6_found_tag", store = false) { tab("Trackers"); open("Found a tracker? Tap it with your phone (NFC)") }
+    @Test fun c7_nearby_battery() = shoot("c7_nearby_battery", store = false) {
+        tab("Trackers")
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("battery low", substring = true))
+        compose.waitForIdle()
+    }
+    /** GitHub build only: Settings and My trackers once signed in to Tile (made-up saved Tile, no real key). */
+    private fun signedInToTile() {
+        ApplicationProvider.getApplicationContext<BluePulseApp>().getSharedPreferences("bluepulse_tile_keys", 0).edit()
+            .putString("tiles", "[{\"id\":\"a1b2c3d4e5f60718\",\"name\":\"Car keys\",\"key\":\"\"}]").commit()
+    }
+    @Test fun g1_tile_card() = shoot("g1_tile_card", store = false) {
+        assumeTrue(BuildConfig.UPDATE_REPO.isNotEmpty())
+        tab("Settings")
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Ring your Tiles"))
+        compose.waitForIdle()
+    }
+    @Test fun g2_tile_ring() = shoot("g2_tile_ring", store = false, before = ::signedInToTile) {
+        assumeTrue(BuildConfig.UPDATE_REPO.isNotEmpty())
+        tab("Trackers")
+    }
+    @Test fun c8_settings() = shoot("c8_settings", store = false) {
+        tab("Settings")
+        compose.onAllNodes(hasText("Safe places", substring = true)).onFirst().performScrollTo()
+        compose.waitForIdle()
+    }
 }

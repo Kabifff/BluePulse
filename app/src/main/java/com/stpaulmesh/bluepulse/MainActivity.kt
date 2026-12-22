@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -103,7 +104,13 @@ class MainActivity : ComponentActivity() {
                         openWifiSettings = ::openWifiSettings,
                         openUrl = ::openUrl,
                         requestWifiAccess = ::requestWifiAccess,
-                        openLocationSettings = ::openLocationSettings
+                        openLocationSettings = ::openLocationSettings,
+                        startNfcReader = ::startNfcReader,
+                        stopNfcReader = ::stopNfcReader,
+                        openNfcSettings = {
+                            runCatching { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
+                                .onFailure { toast("Turn on NFC in your phone's settings.") }
+                        }
                     )
                 )
             }
@@ -159,7 +166,22 @@ class MainActivity : ComponentActivity() {
 
     private fun openUrl(url: String) {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { toast("No browser found. Your router's settings page is $url") }
+            .onFailure { toast("No browser found. The address is $url") }
+    }
+
+    /**
+     * While the found-tag screen is open, this activity reads NFC tags itself (reader mode), so a
+     * tap saves the tracker's link in Blue Pulse instead of Android opening it straight away.
+     */
+    private fun startNfcReader() {
+        val adapter = NfcAdapter.getDefaultAdapter(this) ?: return
+        val flags = NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+            NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V
+        runCatching { adapter.enableReaderMode(this, { tag -> viewModel.onNfcTag(tag) }, flags, null) }
+    }
+
+    private fun stopNfcReader() {
+        runCatching { NfcAdapter.getDefaultAdapter(this)?.disableReaderMode(this) }
     }
 
     private fun requiredPermissions(): List<String> =

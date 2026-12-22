@@ -33,6 +33,7 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Last-seen time and location of favorites, open in Maps | ✓ | |
 | Alert when a favorite comes back in range, or when any new device appears | ✓ | ✓ |
 | "Left behind" alert when a favorite drops out of range while scanning | ✓ | |
+| Safe places (home, work) where the left-behind alert waits until you leave | ✓ | |
 
 ### Scanning
 
@@ -68,7 +69,8 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 
 | | Android | Windows |
 |---|:-:|:-:|
-| Detects Apple Find My, Samsung SmartTag and Tile trackers | ✓ | ✓ |
+| Detects Apple Find My, Google Find Hub, Samsung SmartTag, Tile and generic key-finder tags | ✓ | ✓ |
+| Rough battery level of nearby AirTags and other Find My items, with a low-battery note for your own | ✓ | ✓ |
 | One-tap manual tracker scan | ✓ | ✓ (Trackers-only filter) |
 | "Following you" alert: seen for ~10 minutes, or at 3 different places | ✓ | |
 | Tracker history saved on the device, with places to open in Maps | ✓ | |
@@ -76,6 +78,10 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | Find (direction arrow) and Ring buttons on every tracker in the Trackers tab | ✓ | |
 | Finder keeps following a tracker when it changes its Bluetooth address | ✓ | |
 | My trackers: save your own Tile (wallet, keys…) and find it with the arrow | ✓ | |
+| Ring your own Tiles from Blue Pulse after a one-time Tile sign-in (optional) | GitHub build | |
+| Open your tracker in Find Hub, SmartThings, Tile or Life360 (when installed) | ✓ | |
+| Key finders (iTag style): ring them, make them beep when you walk away, ring the phone from their button | ✓ | |
+| Found a tracker? Tap it with an NFC phone to save its link, time and place, and open the maker's page for its serial number | ✓ | |
 
 ### Connecting (GATT)
 
@@ -147,7 +153,30 @@ Trackers change their Bluetooth address now and then for privacy. If the tracker
 
 Your own trackers don't raise "following you" alerts, and the left-behind alert (Settings) tells you if one drops out of range while you're scanning. Tiles keep the same Bluetooth address, so Blue Pulse recognizes yours every time.
 
-A Tile that's connected to the Tile app on this phone may stop advertising, so the scanner can't hear it. For saved devices the finder then reads the signal over a direct Bluetooth connection, sharing the Tile app's connection when there is one, so the arrow keeps working. Ringing your own Tile needs the key that only the Tile app has. If the Tile app is installed, **Ring in Tile app** opens it so you can ring the Tile there, then come back to the arrow.
+A Tile that's connected to the Tile app on this phone may stop advertising, so the scanner can't hear it. For saved devices the finder then reads the signal over a direct Bluetooth connection, sharing the Tile app's connection when there is one, so the arrow keeps working. Ringing your own Tile needs its key. If the Tile app is installed, **Ring in Tile app** opens it so you can ring the Tile there, then come back to the arrow. Or sign in to Tile once in Blue Pulse (below). In the same way, a saved Find Hub tracker gets **Open in Find Hub**, a SmartTag **Open in SmartThings**, and a Tile **Open in Life360**, when those apps are installed.
+
+### Ringing your Tiles from Blue Pulse (GitHub build, optional)
+
+In **Settings › Ring your Tiles**, sign in with your Tile account's email and password, once. Blue Pulse fetches each of your Tiles' keys from Tile, saves them encrypted on the phone (with a key kept in the Android Keystore, and left out of backups and phone-to-phone transfers) and forgets the password. From then on **Ring** under **My trackers**, and **Ring Tile** in the finder, connect to the Tile, prove they're its owner with that key, and play its find tune for 20 seconds. Nothing goes to Tile when you ring; only the sign-in does. **Sign out and delete the keys** removes them.
+
+This uses the same account requests and Bluetooth steps as the Tile app. Tile doesn't publish them, so they come from [node-tile](https://github.com/lesleyxyz/node-tile) by Lesley De Keyser (MIT License, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), and may stop working if Tile changes them. Accounts that sign in with a code instead of a password can't use it. The store build (F-Droid, Google Play) has no internet access, so it leaves this out.
+
+For AirTags and other Find My items, the card shows the battery level the tracker broadcasts (full, medium, low or very low). It's rough, but a "low" means it's time for a new CR2032 coin cell.
+
+### Key finders (iTag and other cheap tags)
+
+Generic key finders use standard Bluetooth services, so Blue Pulse can work them without the maker's app. Save one with **This is mine**, then:
+
+- **Ring** makes it beep for 10 seconds.
+- **Beep when I walk away** keeps it connected while Blue Pulse is scanning. The tag beeps by itself if the phone goes out of range, and pressing its button rings this phone (even on silent). Press the button again, or tap **Stop** on the notification, to quiet the phone. Blue Pulse tells the tag not to beep before it disconnects on purpose.
+
+### Safe places
+
+In **Settings › Safe places**, add places like home or work (100 to 500 m across). While you're at one, the left-behind alert stays quiet. If you then leave without the item, the alert comes once you're away. Blue Pulse uses the phone's last known location for this.
+
+### Found a tracker?
+
+On an NFC phone, open **Trackers › Found a tracker? Tap it with your phone (NFC)** and hold the top of the phone's back against the white side of an AirTag (or the NFC spot of another tag). Blue Pulse saves the link stored in the tag with the time and place. **Open page** shows the maker's page: for an AirTag, Apple's page shows the serial number, and if the owner marked it lost, their message and part of their phone number. Type the serial number into the record to keep it. If a tracker you don't own is following you, that record helps the police find its owner.
 
 ## How the interference finder works
 
@@ -216,7 +245,7 @@ The Android app meets F-Droid's rules: it's GPL-3.0, uses only free libraries fr
 ```
 app/                         Android app (Kotlin + Jetpack Compose)
   src/main/java/com/stpaulmesh/bluepulse/
-    data/        Bluetooth and Wi-Fi scanners, GATT client, SPP serial, paired devices, favorites, tracker and connection history
+    data/        Bluetooth and Wi-Fi scanners, GATT client, SPP serial, paired devices, favorites, key finders, NFC tags, tracker and connection history
     domain/      interference analyzer and sources, direction finder, tracker detector, names
     decoder/     advertising packets, beacons, GATT values
     advertiser/  virtual peripheral and beacon broadcaster
@@ -226,11 +255,17 @@ app/                         Android app (Kotlin + Jetpack Compose)
     export/      CSV export
     widget/      home-screen widget
     ui/          screens and theme
+    tile/        the interface for ringing Tiles (each build supplies its own)
+  src/github/java/com/stpaulmesh/bluepulse/
+    update/      opt-in self-updater
+    tile/        Tile sign-in, saved keys and the Tile ringing protocol (ported from node-tile)
+  src/store/     the store build's stand-ins: no updater, no Tile sign-in
 bluepulse_windows/           Windows app (Python + CustomTkinter + Bleak)
   bluepulse_desktop.py       app
   bluepulse_ble.py           names, beacons and value decoding
   bluepulse_interference.py  interference sources (same rules as the Android app) and netsh parsing
-  tests/                     tests for the interference rules
+  bluepulse_trackers.py      tracker kinds and AirTag battery (same rules as the Android app)
+  tests/                     tests for the interference and tracker rules
   build_windows.bat
   installer/bluepulse.nsi
 shared/bluetooth_names.json  company, service and characteristic names used by both apps
@@ -241,7 +276,7 @@ shared/bluetooth_names.json  company, service and characteristic names used by b
 - Android 12+ asks for "Nearby devices". Allowing Location as well lets Android report beacons and trackers it otherwise hides, and lets Blue Pulse remember where favorites and trackers were seen. Android 11 and older need Location turned on to return any Bluetooth scan results.
 - Connection history and per-device volume rules work through Android's connect/disconnect broadcasts, so they keep working when Blue Pulse is closed.
 - Some device-manager actions (connect audio, unpair, battery, codec) use Android calls that not every phone allows apps to make. Blue Pulse tells you when a phone refuses and points you to Bluetooth settings.
-- The GitHub build only goes online if you turn on updates, and then only to github.com. The store build (F-Droid / Google Play) has no internet permission at all.
+- The GitHub build only goes online if you turn on updates (then only to github.com) or sign in to Tile (then only to Tile's account server, once). The store build (F-Droid / Google Play) has no internet permission at all.
 - Android only lists nearby Wi-Fi networks to apps allowed to use Location, and only while Location is on, so the Interference screen asks for it. Windows 11 24H2 and later likewise need Location services turned on (Settings › Privacy & security › Location, including "Let desktop apps access your location") before they list Wi-Fi networks. Blue Pulse doesn't use either to find where you are.
 - Android allows apps four Wi-Fi scans every two minutes, so finding a Wi-Fi router other than the one you're connected to updates slowly. Turning off Developer options › Wi-Fi scan throttling makes it live.
 - Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and none of your scan, location or device data ever leaves the phone.

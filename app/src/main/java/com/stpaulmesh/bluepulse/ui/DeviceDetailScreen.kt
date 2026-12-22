@@ -124,6 +124,13 @@ fun DeviceDetailScreen(
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Badge(d.trackerType.label, TrackerAccent)
+                        d.battery?.let { b ->
+                            Text(
+                                "Battery: ${b.label.lowercase()}" + if (b.isLow) " (time for a new coin cell)" else "",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
                         if (d.possibleFollower) {
                             Text(
                                 "This tracker has stayed near you for a long time or across several places. If it isn't yours, use Find to locate it.",
@@ -134,7 +141,9 @@ fun DeviceDetailScreen(
                         if (d.isConnectable) {
                             OutlinedButton(onClick = onPlaySound, modifier = Modifier.padding(top = 6.dp)) { Text("Play sound on tracker") }
                             Text(
-                                "Most trackers only beep when they're away from their owner.",
+                                if (d.trackerType == com.stpaulmesh.bluepulse.domain.TrackerType.KEY_FINDER) {
+                                    "Key finders beep for ${com.stpaulmesh.bluepulse.data.KeyFinders.RING_SECONDS} seconds."
+                                } else "Most trackers only beep when they're away from their owner.",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }

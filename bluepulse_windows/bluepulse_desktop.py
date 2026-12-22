@@ -35,6 +35,7 @@ from bleak.backends.scanner import AdvertisementData
 
 import bluepulse_ble as ble
 import bluepulse_interference as bi
+import bluepulse_trackers as bt
 
 try:
     import winsound  # Windows only
@@ -42,7 +43,7 @@ except ImportError:  # pragma: no cover - non-Windows dev machines
     winsound = None
 
 APP_NAME = "Blue Pulse"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 try:  # Written by the build script: "installed" or "portable"
     from bluepulse_flavor import FLAVOR
@@ -55,9 +56,6 @@ FAVORITE_ABSENT_S = 120   # a favorite counts as "back" after being gone this lo
 HISTORY_S = 120           # RSSI history kept per device
 MEASURED_POWER = -59      # expected RSSI at 1 m, used for distance estimates
 
-APPLE_ID = 0x004C
-SMART_TAG_UUID = "0000fd5a"
-TILE_UUIDS = ("0000feed", "0000feec")
 SORT_OPTIONS = ["Signal", "Name", "Last seen", "First seen"]
 
 
@@ -132,6 +130,7 @@ class SignalPoint:
     beacon: Optional[Tuple[str, List[Tuple[str, str]]]] = None
     interval_ms: Optional[int] = None
     has_name: bool = False
+    battery: str = ""  # rough level an Apple Find My item broadcasts
     ble_device: Optional[BLEDevice] = field(default=None, repr=False, compare=False)
 
 
@@ -148,19 +147,9 @@ def calculate_distance(rssi: int, measured_power: int = MEASURED_POWER) -> float
     return round((0.89976) * math.pow(ratio, 7.7095) + 0.111, 2)
 
 
-def detect_tracker(name: str, manufacturer_data: Dict[int, bytes], uuids: List[str]) -> str:
-    lname = (name or "").lower()
-    lower_uuids = [u.lower() for u in uuids]
-    if "airtag" in lname:
-        return "Apple Find My"
-    if "smarttag" in lname or any(u.startswith(SMART_TAG_UUID) for u in lower_uuids):
-        return "Samsung SmartTag"
-    if "tile" in lname or any(u.startswith(t) for t in TILE_UUIDS for u in lower_uuids):
-        return "Tile"
-    apple = manufacturer_data.get(APPLE_ID)
-    if apple and len(apple) > 0 and apple[0] == 0x12:  # Find My "offline finding" frame
-        return "Apple Find My"
-    return ""
+def detect_tracker(name: str, manufacturer_data: Dict[int, bytes], uuids: List[str],
+                   service_data: Optional[Dict[str, bytes]] = None) -> str:
+    return bt.detect_tracker(name, manufacturer_data, uuids, service_data)
 
 
 def analyze_spectrum(devices: List[SignalPoint], now: Optional[float] = None) -> Dict:
@@ -640,7 +629,8 @@ class BluePulseDesktopApp(ctk.CTk):
                 manufacturer_id=mfr_id,
                 manufacturer_hex=mfr_hex,
                 service_uuids=sorted(set(uuids)),
-                tracker=detect_tracker(name, mfr_data, uuids),
+                tracker=detect_tracker(name, mfr_data, uuids, svc_data),
+                battery=bt.find_my_battery(mfr_data),
                 last_seen=datetime.now().strftime("%H:%M:%S"),
                 last_seen_ts=now,
                 first_seen_ts=prev.first_seen_ts if prev else now,
@@ -751,7 +741,8 @@ class BluePulseDesktopApp(ctk.CTk):
         for dev in visible:
             tags = ""
             if dev.tracker:
-                tags += f"  [TRACKER: {dev.tracker}]"
+                battery = f", battery {dev.battery.lower()}" if dev.battery else ""
+                tags += f"  [TRACKER: {dev.tracker}{battery}]"
             if dev.beacon:
                 tags += f"  [{dev.beacon[0]}]"
             if dev.is_whitelisted:
@@ -817,6 +808,7 @@ class BluePulseDesktopApp(ctk.CTk):
             f"Adv. Interval  : {f'≈ {dev.interval_ms} ms' if dev.interval_ms else 'measuring…'}\n"
             f"Trusted Status : {'Whitelisted' if dev.is_whitelisted else 'Unverified'}\n"
             f"Tracker Check  : {dev.tracker or 'Not a known tracker'}\n"
+            + (f"Battery        : {dev.battery}{' (replace it soon)' if bt.battery_is_low(dev.battery) else ''}\n" if dev.battery else "") +
             f"Times Seen     : {dev.seen_count}\n"
             f"First Seen     : {datetime.fromtimestamp(dev.first_seen_ts).strftime('%H:%M:%S')}\n"
             f"Last Seen      : {dev.last_seen}\n\n"
@@ -1693,7 +1685,10 @@ def _self_test() -> str:
     samples = [
         (_Dev("D4:8A:FC:11:22:33", "Heltec V4 Mesh", None), adv("Heltec V4 Mesh", -48, {0x02E5: b"\x01\x02"},
                                                                  uuids=["6ba1b218-15a8-461f-9fa8-5dcae273eafd"])),
-        (_Dev("6C:3A:91:0E:44:10", None, None), adv(None, -63, {0x004C: bytes.fromhex("1219100000")})),
+        (_Dev("6C:3A:91:0E:44:10", None, None), adv(None, -63, {0x004C: bytes.fromhex("12199000")})),
+        (_Dev("7A:10:4E:2B:9C:05", None, None), adv(None, -66, svc={"0000feaa-0000-1000-8000-00805f9b34fb":
+                                                                  bytes.fromhex("40" + "11" * 20 + "00")})),
+        (_Dev("FF:23:10:AB:4C:01", "iTAG            ", None), adv("iTAG            ", -68, uuids=["0000ffe0-0000-1000-8000-00805f9b34fb"])),
         (_Dev("C0:FF:EE:00:00:01", None, None), adv(None, -70, {0x004C: ibeacon})),
         (_Dev("E1:5F:0A:93:2C:B8", "Tile", None), adv("Tile", -71, uuids=["0000feed-0000-1000-8000-00805f9b34fb"])),
     ]
@@ -1709,6 +1704,10 @@ def _self_test() -> str:
     assert "iBeacon" in text and "Apple" in text, "beacon/company decoding failed"
     app.select_device("D4:8A:FC:11:22:33")
     assert "Espressif" in app.packet_textbox.get("1.0", "end"), "company names not loaded"
+    app.select_device("6C:3A:91:0E:44:10")
+    assert "Battery        : Low" in app.packet_textbox.get("1.0", "end"), "AirTag battery not shown"
+    assert app.devices["7A:10:4E:2B:9C:05"].tracker == bt.FIND_HUB, "Find Hub tracker not recognized"
+    assert app.devices["FF:23:10:AB:4C:01"].tracker == bt.KEY_FINDER, "key finder not recognized"
     app._update_finder()
     app.update()
 

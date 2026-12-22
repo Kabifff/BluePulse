@@ -30,8 +30,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.stpaulmesh.bluepulse.data.NfcStatus
 import com.stpaulmesh.bluepulse.domain.FindTarget
 import com.stpaulmesh.bluepulse.domain.FixAction
+import com.stpaulmesh.bluepulse.domain.FoundTagLinks
+import com.stpaulmesh.bluepulse.domain.MakerApp
+import com.stpaulmesh.bluepulse.domain.TrackerType
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -49,7 +53,11 @@ data class SystemActions(
     val openWifiSettings: () -> Unit = {},
     val openUrl: (String) -> Unit = {},
     val requestWifiAccess: () -> Unit = {},
-    val openLocationSettings: () -> Unit = {}
+    val openLocationSettings: () -> Unit = {},
+    /** Reads NFC tags in the app while the found-tag screen is open. */
+    val startNfcReader: () -> Unit = {},
+    val stopNfcReader: () -> Unit = {},
+    val openNfcSettings: () -> Unit = {}
 )
 
 /** Simple screen switcher: five tabs, plus device, finder, GATT, terminal, tool and interference screens on top. */
@@ -167,7 +175,8 @@ fun BluePulseRoot(
                 isConnectedToPhone = { viewModel.isConnectedToPhone(address) },
                 onStartLink = { withBluetooth { viewModel.startLink(address) } },
                 onStopLink = viewModel::stopLink,
-                onOpenTileApp = tileApp
+                onOpenTileApp = tileApp,
+                tileKeySaved = viewModel.tileAccount.collectAsStateWithLifecycle().value.signedIn
             )
         }
 
@@ -399,8 +408,45 @@ fun BluePulseRoot(
             bottomBar = bottomBar
         )
 
+        route == "found" -> {
+            val tags by viewModel.foundTags.collectAsStateWithLifecycle()
+            var nfc by remember { mutableStateOf(viewModel.nfcStatus()) }
+            DisposableEffect(Unit) {
+                system.startNfcReader()
+                onDispose { system.stopNfcReader() }
+            }
+            // NFC may be switched on in Settings and back: check again now and then.
+            LaunchedEffect(Unit) {
+                while (true) {
+                    kotlinx.coroutines.delay(2_000)
+                    val now = viewModel.nfcStatus()
+                    if (now != nfc) {
+                        nfc = now
+                        system.stopNfcReader()
+                        system.startNfcReader()
+                    }
+                }
+            }
+            BackHandler { route = "trackers" }
+            FoundTagScreen(
+                tags = tags,
+                nfc = nfc,
+                onBack = { route = "trackers" },
+                onOpenPage = { url -> if (FoundTagLinks.isWebLink(url)) system.openUrl(url) },
+                onOpenMap = onOpenMap,
+                onSetNote = viewModel::setFoundTagNote,
+                onDelete = viewModel::removeFoundTag,
+                onOpenNfcSettings = system.openNfcSettings
+            )
+        }
+
         route == "trackers" -> {
             val history by viewModel.trackerHistory.collectAsStateWithLifecycle()
+            val keyFinders by viewModel.keyFindersConnected.collectAsStateWithLifecycle()
+            val tileAccount by viewModel.tileAccount.collectAsStateWithLifecycle()
+            // Looked up when the tab opens, so an app installed meanwhile shows up next time.
+            val makerApps = remember { mutableMapOf<TrackerType, List<MakerApp>>() }
+            val hasNfc = remember { viewModel.nfcStatus() != NfcStatus.NONE }
             TrackersScreen(
                 liveTrackers = state.devices.filter { it.trackerType.isTracker },
                 history = history,
@@ -416,7 +462,12 @@ fun BluePulseRoot(
                 connectedToPhone = viewModel::isConnectedToPhone,
                 onClaim = viewModel::claimTracker,
                 onUnclaim = viewModel::unclaimTracker,
-                onOpenTileApp = tileApp
+                makerApps = { type -> makerApps.getOrPut(type) { viewModel.installedMakerApps(type) } },
+                onOpenMakerApp = { app -> if (!viewModel.openMakerApp(app)) onMessage("Couldn't open the app.") },
+                keyFindersConnected = keyFinders,
+                onWatchChange = { address, on -> withBluetooth { viewModel.setKeyFinderWatch(address, on) } },
+                onOpenFoundTags = if (hasNfc) ({ route = "found" }) else null,
+                canRingTiles = tileAccount.signedIn
             )
         }
 
@@ -441,6 +492,7 @@ fun BluePulseRoot(
             val alertFav by viewModel.alertFavorites.collectAsStateWithLifecycle()
             val alertNew by viewModel.alertNewDevices.collectAsStateWithLifecycle()
             val alertLeft by viewModel.alertLeftBehind.collectAsStateWithLifecycle()
+            val safePlaces by viewModel.safePlaces.collectAsStateWithLifecycle()
             SettingsScreen(
                 themeMode = themeMode,
                 dynamicColor = dynamicColor,
@@ -455,6 +507,15 @@ fun BluePulseRoot(
                 onAlertNewDevices = viewModel::setAlertNewDevices,
                 onAlertLeftBehind = viewModel::setAlertLeftBehind,
                 onOpenPaired = { openManager("settings") },
+                safePlaces = safePlaces,
+                onAddSafePlace = viewModel::addSafePlaceHere,
+                onRemoveSafePlace = viewModel::removeSafePlace,
+                tileAccount = if (viewModel.tileAccess != null) {
+                    {
+                        val tile by viewModel.tileAccount.collectAsStateWithLifecycle()
+                        TileAccountCard(state = tile, onSignIn = viewModel::signInToTile, onSignOut = viewModel::signOutOfTile)
+                    }
+                } else null,
                 updates = if (viewModel.updater != null) {
                     {
                         val enabled by viewModel.updatesEnabled.collectAsStateWithLifecycle()

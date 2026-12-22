@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -51,6 +52,9 @@ import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
 import com.stpaulmesh.bluepulse.domain.DirectLinkPolicy
+import com.stpaulmesh.bluepulse.domain.MakerApp
+import com.stpaulmesh.bluepulse.domain.MakerApps
+import com.stpaulmesh.bluepulse.domain.TrackerBattery
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
 import java.text.DateFormat
@@ -76,8 +80,16 @@ fun TrackersScreen(
     connectedToPhone: (String) -> Boolean = { false },
     onClaim: (address: String, nickname: String, type: TrackerType) -> Unit = { _, _, _ -> },
     onUnclaim: (String) -> Unit = {},
-    /** Opens the Tile app to ring your own Tile; null when it isn't installed. */
-    onOpenTileApp: (() -> Unit)? = null
+    /** The tracker makers' apps installed on this phone for a type (Tile, Find Hub, SmartThings…). */
+    makerApps: (TrackerType) -> List<MakerApp> = { emptyList() },
+    onOpenMakerApp: (MakerApp) -> Unit = {},
+    /** Key finders Blue Pulse is connected to right now. */
+    keyFindersConnected: Set<String> = emptySet(),
+    onWatchChange: (address: String, watch: Boolean) -> Unit = { _, _ -> },
+    /** Opens the NFC "found a tracker" screen; null on phones without NFC. */
+    onOpenFoundTags: (() -> Unit)? = null,
+    /** Signed in to Tile (GitHub build): your own Tiles ring straight from here. */
+    canRingTiles: Boolean = false
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     var claiming by remember { mutableStateOf<DeviceRecord?>(null) }
@@ -106,7 +118,7 @@ fun TrackersScreen(
         ) {
             item {
                 Text(
-                    "Finds Apple Find My, Samsung SmartTag and Tile trackers. You're alerted when one stays near you for about " +
+                    "Finds Apple Find My, Google Find Hub, Samsung SmartTag, Tile and key-finder tags. You're alerted when one stays near you for about " +
                         "10 minutes, or shows up at 3 different places (if Location is allowed). Everything stays on this phone.",
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -128,7 +140,10 @@ fun TrackersScreen(
             items(mine, key = { "mine-${it.first}" }) { (address, fav) ->
                 val live = liveTrackers.firstOrNull { it.address == address }
                 val type = TrackerType.entries.firstOrNull { it.name == fav.trackerType } ?: live?.trackerType ?: TrackerType.UNKNOWN_TRACKER
-                val linked = connectedToPhone(address)
+                val keyFinderLinked = address in keyFindersConnected
+                val linked = keyFinderLinked || connectedToPhone(address)
+                val battery = live?.battery ?: TrackerBattery.fromName(fav.battery)
+                val apps = makerApps(type)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(fav.nickname ?: type.label, style = MaterialTheme.typography.titleSmall)
@@ -147,17 +162,45 @@ fun TrackersScreen(
                             },
                             style = MaterialTheme.typography.bodySmall
                         )
+                        battery?.let { b ->
+                            Text(
+                                if (b.isLow) "Battery ${b.label.lowercase()}: replace its coin cell soon." else "Battery: ${b.label.lowercase()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (b.isLow) TrackerAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onFind(address) }) { Text("Find (arrow)") }
-                            if (type == TrackerType.TILE && onOpenTileApp != null) {
-                                OutlinedButton(onClick = onOpenTileApp) { Text("Ring in Tile app") }
-                            } else if (live != null) {
+                            apps.forEach { app -> OutlinedButton(onClick = { onOpenMakerApp(app) }) { Text(app.label) } }
+                            // A Tile rings with its key: from the Tile app, or from here after a Tile sign-in.
+                            // A key finder always rings from here.
+                            if (type == TrackerType.KEY_FINDER || (type == TrackerType.TILE && canRingTiles) ||
+                                (live != null && apps.none { it.packageName == MakerApps.TILE })
+                            ) {
                                 OutlinedButton(onClick = { onRing(address) }) { Text("Ring") }
                             }
                             if (fav.lat != null && fav.lon != null) {
                                 OutlinedButton(onClick = { onOpenMap(fav.lat, fav.lon, fav.nickname ?: type.label) }) { Text("Map") }
                             }
                             TextButton(onClick = { unclaiming = address }) { Text("Not mine") }
+                        }
+                        if (type == TrackerType.KEY_FINDER) {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Beep when I walk away", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        when {
+                                            !fav.watch -> "Stays connected while scanning: it beeps if the phone goes out of range, and its button rings this phone."
+                                            keyFinderLinked -> "Connected. Press its button to ring this phone."
+                                            isScanning -> "Waiting for it to come in range…"
+                                            else -> "Connects when you start scanning."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(checked = fav.watch, onCheckedChange = { onWatchChange(address, it) })
+                            }
                         }
                     }
                 }
@@ -187,7 +230,11 @@ fun TrackersScreen(
                             if (d.possibleFollower) Badge("Following you?", TrackerAccent)
                             else if (d.address == closest) Badge("Closest", MaterialTheme.colorScheme.primary)
                         }
-                        Text("${d.address} • ${d.rssi} dBm • ~${d.estimatedDistanceMeters} m", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "${d.address} • ${d.rssi} dBm • ~${d.estimatedDistanceMeters} m" +
+                                (d.battery?.let { " • battery ${it.label.lowercase()}" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onFind(d.address) }) { Text("Find (arrow)") }
                             if (d.isConnectable || d.trackerType == TrackerType.TILE) {
@@ -199,6 +246,13 @@ fun TrackersScreen(
                 }
             }
 
+            if (onOpenFoundTags != null) {
+                item {
+                    OutlinedButton(onClick = onOpenFoundTags, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        Text("Found a tracker? Tap it with your phone (NFC)")
+                    }
+                }
+            }
             item {
                 Spacer(Modifier.padding(top = 8.dp))
                 Text("History (${history.size})", style = MaterialTheme.typography.titleMedium)

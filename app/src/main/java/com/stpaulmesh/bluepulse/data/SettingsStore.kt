@@ -10,6 +10,7 @@
 package com.stpaulmesh.bluepulse.data
 
 import android.content.Context
+import com.stpaulmesh.bluepulse.domain.SafePlace
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,9 @@ import org.json.JSONObject
  * A device the user starred, with an optional custom name and where/when it was last seen.
  * [owned] marks a tracker the user said is theirs (like the Tile on their wallet): it's listed
  * under "My trackers" and never raises a "following you" alert. [trackerType] is the
- * [com.stpaulmesh.bluepulse.domain.TrackerType] name it was claimed as.
+ * [com.stpaulmesh.bluepulse.domain.TrackerType] name it was claimed as. [battery] is the last
+ * [com.stpaulmesh.bluepulse.domain.TrackerBattery] name it reported. [watch] keeps a key finder
+ * connected while scanning, so it beeps when the phone walks away and its button rings the phone.
  */
 data class Favorite(
     val nickname: String? = null,
@@ -27,7 +30,9 @@ data class Favorite(
     val lat: Double? = null,
     val lon: Double? = null,
     val owned: Boolean = false,
-    val trackerType: String? = null
+    val trackerType: String? = null,
+    val battery: String? = null,
+    val watch: Boolean = false
 )
 
 /** A saved terminal command: one tap sends [value] (text, or hex bytes when [hex]). */
@@ -66,6 +71,10 @@ class SettingsStore(context: Context) {
 
     private val _alertLeftBehind = MutableStateFlow(prefs.getBoolean(KEY_ALERT_LEFT, false))
     val alertLeftBehind: StateFlow<Boolean> = _alertLeftBehind
+
+    private val _safePlaces = MutableStateFlow(loadSafePlaces())
+    /** Places where the left-behind warning stays quiet (home, work). */
+    val safePlaces: StateFlow<List<SafePlace>> = _safePlaces
 
     private val _macros = MutableStateFlow(loadMacros())
     val macros: StateFlow<List<Macro>> = _macros
@@ -118,6 +127,27 @@ class SettingsStore(context: Context) {
         prefs.edit().putBoolean(KEY_ALERT_LEFT, enabled).apply()
         _alertLeftBehind.value = enabled
     }
+
+    @Synchronized
+    fun addSafePlace(place: SafePlace) = saveSafePlaces(_safePlaces.value + place)
+
+    @Synchronized
+    fun removeSafePlace(place: SafePlace) = saveSafePlaces(_safePlaces.value - place)
+
+    private fun saveSafePlaces(list: List<SafePlace>) {
+        val arr = org.json.JSONArray()
+        list.forEach { p -> arr.put(JSONObject().put("name", p.name).put("lat", p.lat).put("lon", p.lon).put("radius", p.radiusM)) }
+        prefs.edit().putString(KEY_SAFE_PLACES, arr.toString()).apply()
+        _safePlaces.value = list
+    }
+
+    private fun loadSafePlaces(): List<SafePlace> = runCatching {
+        val arr = org.json.JSONArray(prefs.getString(KEY_SAFE_PLACES, "[]")!!)
+        (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            SafePlace(o.optString("name"), o.getDouble("lat"), o.getDouble("lon"), o.optInt("radius", SafePlace.DEFAULT_RADIUS_M))
+        }
+    }.getOrDefault(emptyList())
 
     @Synchronized
     fun setMacro(index: Int, macro: Macro?) {
@@ -207,7 +237,22 @@ class SettingsStore(context: Context) {
     @Synchronized
     fun unclaimTracker(address: String) {
         val current = _favorites.value[address] ?: return
-        saveFavorites(_favorites.value + (address to current.copy(owned = false)))
+        saveFavorites(_favorites.value + (address to current.copy(owned = false, watch = false)))
+    }
+
+    /** Remembers the battery level a saved tracker last reported. */
+    @Synchronized
+    fun setFavoriteBattery(address: String, battery: String?) {
+        val current = _favorites.value[address] ?: return
+        if (current.battery == battery) return
+        saveFavorites(_favorites.value + (address to current.copy(battery = battery)))
+    }
+
+    /** Keeps a key finder connected while scanning (see [Favorite.watch]). */
+    @Synchronized
+    fun setWatch(address: String, watch: Boolean) {
+        val current = _favorites.value[address] ?: return
+        saveFavorites(_favorites.value + (address to current.copy(watch = watch)))
     }
 
     @Synchronized
@@ -227,6 +272,8 @@ class SettingsStore(context: Context) {
                 f.lon?.let { put("lon", it) }
                 if (f.owned) put("owned", true)
                 f.trackerType?.let { put("trackerType", it) }
+                f.battery?.let { put("battery", it) }
+                if (f.watch) put("watch", true)
             })
         }
         prefs.edit().putString(KEY_FAVORITES, root.toString()).apply()
@@ -243,7 +290,9 @@ class SettingsStore(context: Context) {
                 lat = if (o.has("lat")) o.getDouble("lat") else null,
                 lon = if (o.has("lon")) o.getDouble("lon") else null,
                 owned = o.optBoolean("owned"),
-                trackerType = o.optString("trackerType").takeIf { it.isNotEmpty() }
+                trackerType = o.optString("trackerType").takeIf { it.isNotEmpty() },
+                battery = o.optString("battery").takeIf { it.isNotEmpty() },
+                watch = o.optBoolean("watch")
             )
         }
     }.getOrDefault(emptyMap())
@@ -251,6 +300,7 @@ class SettingsStore(context: Context) {
     companion object {
         const val MACRO_COUNT = 6
         private const val KEY_ALERT_LEFT = "alert_left_behind"
+        private const val KEY_SAFE_PLACES = "safe_places_json"
         private const val KEY_UPDATES = "updates_enabled"
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
         private const val KEY_MACROS = "terminal_macros"

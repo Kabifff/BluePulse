@@ -19,6 +19,9 @@ enum class TrackerType(val label: String) {
     AIR_TAG("Apple Find My tracker"),
     SMART_TAG("Samsung SmartTag"),
     TILE("Tile tracker"),
+    FIND_HUB("Google Find Hub tracker"),
+    /** A cheap generic key finder ("iTag" style) that rings over standard Bluetooth services. */
+    KEY_FINDER("Key finder"),
     UNKNOWN_TRACKER("Unknown tracker"),
     STANDARD_BLE("Standard BLE");
 
@@ -56,7 +59,16 @@ class TrackerDetectorEngine(
 
     private val seenTrackers = mutableMapOf<String, Sighting>()
 
-    fun inspect(name: String?, bytes: ByteArray?, serviceUuids: List<String>): TrackerType {
+    /**
+     * Works out what kind of tracker an advertisement comes from. [serviceData] is keyed by the
+     * 16-bit UUID in upper-case hex ("FEAA"), as [com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder] gives it.
+     */
+    fun inspect(
+        name: String?,
+        bytes: ByteArray?,
+        serviceUuids: List<String>,
+        serviceData: Map<String, ByteArray> = emptyMap()
+    ): TrackerType {
         val n = name.orEmpty()
         val uuids = serviceUuids.map { it.uppercase() }
         return when {
@@ -65,7 +77,11 @@ class TrackerDetectorEngine(
             n.contains("Tile", ignoreCase = true) -> TrackerType.TILE
             uuids.any { it.startsWith(SMART_TAG_UUID_PREFIX) } -> TrackerType.SMART_TAG
             uuids.any { it.startsWith(TILE_UUID_PREFIX_1) || it.startsWith(TILE_UUID_PREFIX_2) } -> TrackerType.TILE
+            isFindHubFrame(serviceData["FEAA"]) -> TrackerType.FIND_HUB
             bytes != null && bytes.size > 10 && isAppleFindMyPayload(bytes) -> TrackerType.AIR_TAG
+            // Any other tracker that follows the cross-industry unwanted-tracker spec (DULT).
+            serviceData.containsKey(DULT_SERVICE_DATA) -> TrackerType.UNKNOWN_TRACKER
+            isKeyFinder(n, uuids) -> TrackerType.KEY_FINDER
             else -> TrackerType.STANDARD_BLE
         }
     }
@@ -100,6 +116,21 @@ class TrackerDetectorEngine(
     @Synchronized
     fun reset() = seenTrackers.clear()
 
+    /**
+     * Google's Find Hub network (FMDN) shares the Eddystone service UUID 0xFEAA, with frame type
+     * 0x40 (or 0x41 while the tracker is in "unwanted tracking protection" mode) before its
+     * ephemeral ID. Eddystone beacons use 0x00 to 0x30, so they don't match.
+     */
+    private fun isFindHubFrame(data: ByteArray?): Boolean =
+        data != null && data.size >= 2 && (data[0] == 0x40.toByte() || data[0] == 0x41.toByte())
+
+    /**
+     * Generic key finders ("iTag" and friends) name themselves, or advertise the standard Link Loss
+     * service (0x1803) that makes a tag beep when the phone walks away.
+     */
+    private fun isKeyFinder(name: String, uuids: List<String>): Boolean =
+        KEY_FINDER_NAMES.any { name.contains(it, ignoreCase = true) } || uuids.any { it.startsWith(LINK_LOSS_UUID_PREFIX) }
+
     private fun isAppleFindMyPayload(bytes: ByteArray): Boolean {
         // Manufacturer data: company 0x004C (Apple, little-endian 4C 00) followed by type 0x12 (Find My)
         for (i in 0 until bytes.size - 2) {
@@ -114,6 +145,9 @@ class TrackerDetectorEngine(
         private const val SMART_TAG_UUID_PREFIX = "0000FD5A"
         private const val TILE_UUID_PREFIX_1 = "0000FEED"
         private const val TILE_UUID_PREFIX_2 = "0000FEEC"
+        private const val LINK_LOSS_UUID_PREFIX = "00001803"
+        private const val DULT_SERVICE_DATA = "FCB2"
+        private val KEY_FINDER_NAMES = listOf("iTag", "KeyFinder", "Key Finder", "Key_Finder")
 
         fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
             val r = 6_371_000.0

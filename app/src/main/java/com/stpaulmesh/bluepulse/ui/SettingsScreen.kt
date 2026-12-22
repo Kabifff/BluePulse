@@ -12,6 +12,8 @@ package com.stpaulmesh.bluepulse.ui
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,21 +21,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.BuildConfig
+import com.stpaulmesh.bluepulse.domain.SafePlace
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,8 +65,14 @@ fun SettingsScreen(
     onAlertLeftBehind: (Boolean) -> Unit,
     onOpenPaired: () -> Unit,
     updates: (@Composable () -> Unit)? = null,
-    bottomBar: @Composable () -> Unit
+    bottomBar: @Composable () -> Unit,
+    safePlaces: List<SafePlace> = emptyList(),
+    onAddSafePlace: (name: String, radiusM: Int) -> Unit = { _, _ -> },
+    onRemoveSafePlace: (SafePlace) -> Unit = {},
+    /** The Tile sign-in card, in the GitHub build only. */
+    tileAccount: (@Composable () -> Unit)? = null
 ) {
+    var showSafePlaces by remember { mutableStateOf(false) }
     Scaffold(
         topBar = { TopAppBar(title = { Text("Settings") }) },
         bottomBar = bottomBar
@@ -108,6 +126,9 @@ fun SettingsScreen(
                         checked = alertLeftBehind,
                         onChange = onAlertLeftBehind
                     )
+                    OutlinedButton(onClick = { showSafePlaces = true }, modifier = Modifier.padding(top = 4.dp)) {
+                        Text(if (safePlaces.isEmpty()) "Safe places (home, work)…" else "Safe places (${safePlaces.size})…")
+                    }
                     SettingSwitch(
                         title = "Every new device",
                         subtitle = "Notify the first time each device is heard this session (can be noisy)",
@@ -135,6 +156,8 @@ fun SettingsScreen(
                 }
             }
 
+            tileAccount?.invoke()
+
             updates?.invoke()
 
             Card(Modifier.fillMaxWidth()) {
@@ -153,6 +176,60 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (showSafePlaces) {
+        SafePlacesDialog(
+            places = safePlaces,
+            onAdd = onAddSafePlace,
+            onRemove = onRemoveSafePlace,
+            onDismiss = { showSafePlaces = false }
+        )
+    }
+}
+
+/** Home, work…: places where the left-behind warning waits until you leave. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SafePlacesDialog(
+    places: List<SafePlace>,
+    onAdd: (String, Int) -> Unit,
+    onRemove: (SafePlace) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var radius by remember { mutableIntStateOf(SafePlace.DEFAULT_RADIUS_M) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Safe places") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "At a safe place, Blue Pulse won't warn that you left something behind. If you then leave without it, " +
+                        "the warning comes once you're away. Uses the phone's last known location.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                places.forEach { p ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name)
+                            Text("Within ${p.radiusM} m", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { onRemove(p) }) { Text("Remove") }
+                    }
+                }
+                Text("Add where you are now", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                OutlinedTextField(value = name, onValueChange = { name = it.take(30) }, singleLine = true, label = { Text("Name (Home, Work…)") })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SafePlace.RADIUS_CHOICES.forEach { r ->
+                        if (r == radius) Button(onClick = { radius = r }) { Text("$r m") }
+                        else OutlinedButton(onClick = { radius = r }) { Text("$r m") }
+                    }
+                }
+                Button(onClick = { onAdd(name, radius); name = "" }) { Text("Add this place") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
 }
 
 @Composable
