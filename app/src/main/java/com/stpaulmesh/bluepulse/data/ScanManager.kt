@@ -27,9 +27,11 @@ import com.stpaulmesh.bluepulse.decoder.BeaconParser
 import com.stpaulmesh.bluepulse.decoder.toHex
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.AssignedNumbers
+import com.stpaulmesh.bluepulse.domain.FindMyBattery
 import com.stpaulmesh.bluepulse.domain.ReceptionMeter
 import com.stpaulmesh.bluepulse.domain.ReceptionSecond
 import com.stpaulmesh.bluepulse.domain.RssiSample
+import com.stpaulmesh.bluepulse.domain.SafePlaces
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerDetectorEngine
 import com.stpaulmesh.bluepulse.domain.TrackerType
@@ -121,6 +123,7 @@ object ScanManager {
         reception.restart()
         scanStartedMs = System.currentTimeMillis()
         _state.update { it.copy(isScanning = true, error = null) }
+        KeyFinders.startWatching()
         scanJob = scope.launch {
             BleScannerRepository(bluetoothAdapter).startScan()
                 .catch { e -> _state.update { it.copy(error = e.message ?: "Scan stopped unexpectedly.") } }
@@ -142,6 +145,7 @@ object ScanManager {
         scanJob = null
         tickerJob = null
         _state.update { it.copy(isScanning = false) }
+        KeyFinders.stopWatching()
         trackerHistory.save()
         scope.launch { WidgetUpdater.push(appContext, "IDLE", 0, force = true) }
     }
@@ -188,6 +192,7 @@ object ScanManager {
     }
 
     fun unclaimTracker(address: String) {
+        KeyFinders.forget(address)
         settings.unclaimTracker(address)
         setTrusted(address, false)
         refreshFavorite(address)
@@ -259,10 +264,12 @@ object ScanManager {
         reception.record(address, result.rssi, now)
 
         // Trackers
-        val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty())
+        val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty(), parsed?.serviceData.orEmpty())
         var flagged = false
         val previous = records[address]
         val fav = settings.favorite(address)
+        val battery = if (trackerType == TrackerType.AIR_TAG) FindMyBattery.decode(bytes) else null
+        if (battery != null && fav?.owned == true) settings.setFavoriteBattery(address, battery.name)
         // Your own trackers (the Tile on your keys) don't need "following you" checks or history.
         if (trackerType.isTracker && fav?.owned != true) {
             val where = LocationHelper.lastKnown(appContext)
@@ -316,7 +323,8 @@ object ScanManager {
             beacon = parsed?.let { BeaconParser.parse(it) } ?: previous?.beacon,
             advIntervalMs = interval,
             isFavorite = fav != null,
-            nickname = fav?.nickname
+            nickname = fav?.nickname,
+            battery = battery ?: previous?.battery?.takeIf { previous.trackerType == trackerType }
         )
     }
 
@@ -413,11 +421,17 @@ object ScanManager {
 
     // ---------------------------------------------------------------- separation alert
 
-    /** Warns once when a favorite that was with you during this scan goes quiet for a while. */
+    /**
+     * Warns once when a favorite that was with you during this scan goes quiet for a while. In a
+     * safe place (home, work) it waits: if you then leave without it, the warning comes once you're out.
+     */
     private fun checkLeftBehind(now: Long) {
         if (!settings.alertLeftBehind.value) return
-        favoritePresence.forEach { (address, lastHeard) ->
-            if (now - lastHeard < LEFT_BEHIND_MS || address in leftBehindNotified) return@forEach
+        val due = favoritePresence.filter { (address, lastHeard) -> now - lastHeard >= LEFT_BEHIND_MS && address !in leftBehindNotified }
+        if (due.isEmpty()) return
+        val places = settings.safePlaces.value
+        if (places.isNotEmpty() && SafePlaces.containing(places, LocationHelper.lastKnown(appContext)) != null) return
+        due.forEach { (address, _) ->
             val fav = settings.favorite(address)
             if (fav == null) {
                 favoritePresence.remove(address)

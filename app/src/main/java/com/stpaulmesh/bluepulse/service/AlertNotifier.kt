@@ -30,6 +30,7 @@ object AlertNotifier {
     private const val TRACKER_CHANNEL = "BluePulseTrackerAlerts"
     private const val DEVICE_CHANNEL = "BluePulseDeviceAlerts"
     private const val NEW_DEVICE_ID = 4242
+    private const val PHONE_RINGING_ID = 4343
     private var lastNewDeviceAlert = 0L
 
     private fun canNotify(context: Context): Boolean =
@@ -107,6 +108,31 @@ object AlertNotifier {
             .setAutoCancel(true)
             .build()
         runCatching { NotificationManagerCompat.from(context).notify(("left$address").hashCode(), notification) }
+    }
+
+    @SuppressLint("MissingPermission") // checked by canNotify()
+    fun phoneRinging(context: Context, name: String) {
+        if (!canNotify(context)) return
+        ensureChannels(context)
+        val stop = PendingIntent.getBroadcast(
+            context, PHONE_RINGING_ID, Intent(context, PhoneRingerStopReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(context, TRACKER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pulse)
+            .setContentTitle("Here's your phone")
+            .setContentText("$name's button was pressed. Press it again, or tap Stop, to quiet the phone.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openApp(context, 6))
+            .addAction(0, "Stop", stop)
+            .setDeleteIntent(stop)
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(PHONE_RINGING_ID, notification) }
+    }
+
+    fun cancelPhoneRinging(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(PHONE_RINGING_ID) }
     }
 
     @SuppressLint("MissingPermission") // checked by canNotify()

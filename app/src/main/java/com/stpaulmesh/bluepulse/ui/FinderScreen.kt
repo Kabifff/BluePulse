@@ -111,7 +111,9 @@ fun FinderScreen(
     onStartLink: () -> Unit = {},
     onStopLink: () -> Unit = {},
     /** Opens the Tile app to ring your own Tile; null when it isn't installed. */
-    onOpenTileApp: (() -> Unit)? = null
+    onOpenTileApp: (() -> Unit)? = null,
+    /** Signed in to Tile (GitHub build), so [onRing] rings your own Tile with its key. */
+    tileKeySaved: Boolean = false
 ) {
     val context = LocalContext.current
     val sensor = remember { HeadingSensor(context) }
@@ -203,10 +205,10 @@ fun FinderScreen(
             delay(1_000)
         }
     }
-    // Follow a tracker that switches to a new Bluetooth address. Not for your own Tile: Tiles keep
-    // their address, so a "new" one would be someone else's.
+    // Follow a tracker that switches to a new Bluetooth address. Not for key finders or your own
+    // Tile: they keep their address, so a "new" one would be someone else's.
     LaunchedEffect(trackerType, owned) {
-        if (!trackerType.isTracker || (owned && trackerType == TrackerType.TILE)) return@LaunchedEffect
+        if (!trackerType.isTracker || trackerType == TrackerType.KEY_FINDER || (owned && trackerType == TrackerType.TILE)) return@LaunchedEffect
         while (true) {
             delay(1_000)
             val now = System.currentTimeMillis()
@@ -272,7 +274,15 @@ fun FinderScreen(
                             )
                         }
                         handoffNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                        if (owned && trackerType == TrackerType.TILE && onOpenTileApp != null) {
+                        if (owned && trackerType == TrackerType.TILE && tileKeySaved && onRing != null) {
+                            Button(onClick = onRing, modifier = Modifier.padding(top = 8.dp)) { Text("Ring Tile") }
+                            Text(
+                                "Rings with your Tile account's key for ${com.stpaulmesh.bluepulse.tile.TILE_RING_SECONDS} seconds. " +
+                                    "The arrow and the beeps keep working while it rings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (owned && trackerType == TrackerType.TILE && onOpenTileApp != null) {
                             Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = onOpenTileApp) { Text("Ring in Tile app") }
                                 if (onRing != null) OutlinedButton(onClick = onRing) { Text("Try ring here") }
@@ -412,6 +422,8 @@ private fun ringHint(type: TrackerType): String = when (type) {
         "Tiles only ring for their owner's Tile account. Blue Pulse sends the industry \"play sound\" command, " +
             "which some trackers accept. If yours stays quiet, follow the arrow and the audio finder. " +
             "If it's your own Tile, you can also ring it from the Tile app."
+    TrackerType.KEY_FINDER ->
+        "Key finders ring when asked over Bluetooth, unless another phone is connected to it. It rings for ${com.stpaulmesh.bluepulse.data.KeyFinders.RING_SECONDS} seconds."
     else -> "Most trackers only ring when they're away from their owner. If it stays quiet, follow the arrow."
 }
 

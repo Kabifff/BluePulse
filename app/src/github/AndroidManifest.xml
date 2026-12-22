@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- GitHub (sideloaded) build only: the opt-in self-updater. The store build has none of this. -->
+<!-- GitHub (sideloaded) build only: the opt-in self-updater and Tile sign-in. The store build has none of this. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only used when the user turns on "Updates from GitHub" in Settings -->
+    <!-- Only used when the user turns on "Updates from GitHub", or signs in to Tile, in Settings -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <application>
+    <!-- Keep the saved Tile keys out of backups and phone-to-phone transfers. -->
+    <application
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
