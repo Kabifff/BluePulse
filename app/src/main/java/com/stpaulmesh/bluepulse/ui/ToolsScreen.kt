@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material3.Card
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ToolsScreen(
     onOpenDeviceManager: () -> Unit,
+    onOpenBeacon: () -> Unit,
     onOpenConnectionHistory: () -> Unit,
     onOpenHidRemote: () -> Unit,
     onOpenClassicTerminal: () -> Unit,
@@ -73,6 +75,8 @@ fun ToolsScreen(
                 "When and where each device last connected or dropped off — find lost earbuds", onOpenConnectionHistory)
             ToolCard(Icons.Filled.Edit, "Keyboard, touchpad & media remote",
                 "Use the phone as a Bluetooth keyboard, mouse, presenter or media remote", onOpenHidRemote)
+            ToolCard(Icons.Filled.Place, "Beacons & virtual peripheral",
+                "Broadcast an iBeacon, Eddystone or custom advertisement from this phone", onOpenBeacon)
             ToolCard(Icons.Filled.Build, "Classic serial terminal (SPP)",
                 "Talk to HC-05/HC-06, ESP32, OBD-II and other classic serial modules", onOpenClassicTerminal)
             ToolCard(Icons.AutoMirrored.Filled.Send, "Send a file over Bluetooth",

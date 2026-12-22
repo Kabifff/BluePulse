@@ -17,7 +17,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
@@ -30,12 +32,19 @@ import com.stpaulmesh.bluepulse.data.RadioKind
 import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.data.ScanManager
 import com.stpaulmesh.bluepulse.data.ScanState
+import com.stpaulmesh.bluepulse.data.WifiScanner
+import com.stpaulmesh.bluepulse.data.WifiState
+import com.stpaulmesh.bluepulse.data.WifiStatus
 import com.stpaulmesh.bluepulse.decoder.BeaconInfo
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.GeoPoint
+import com.stpaulmesh.bluepulse.domain.OwnWifiLink
+import com.stpaulmesh.bluepulse.domain.ReceptionMeter
 import com.stpaulmesh.bluepulse.domain.RssiSample
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerType
+import com.stpaulmesh.bluepulse.domain.WifiAp
+import com.stpaulmesh.bluepulse.domain.WifiBand
 import com.stpaulmesh.bluepulse.ui.BluePulseRoot
 import com.stpaulmesh.bluepulse.ui.MainViewModel
 import com.stpaulmesh.bluepulse.ui.theme.BluePulseTheme
@@ -130,6 +139,37 @@ class StoreScreenshots {
         }
         tags.record("E1:9C:42:7A:0B:33", TrackerType.SMART_TAG, now - 3 * 60 * min, GeoPoint(44.9407, -93.0979), flagged = false)
 
+        // Wi-Fi around a house: this phone on the home router's 2.4 GHz side, a few neighbors.
+        fun ap(bssid: String, ssid: String, ch: Int, rssi: Int, width: Int = 20, center: Int? = null, util: Int? = null, sta: Int? = null) =
+            WifiAp(bssid, ssid, WifiBand.frequencyOf24(ch), rssi, width, center ?: WifiBand.frequencyOf24(ch), util, sta, now - 4_000)
+        WifiScanner.seed(
+            WifiState(
+                status = WifiStatus.OK,
+                aps = listOf(
+                    ap("3C:37:86:5A:10:21", "Ferguson Home", 6, -41, 40, 2447, 58, 9),
+                    WifiAp("3C:37:86:5A:10:22", "Ferguson Home-5G", 5745, -49, 80, 5775, lastSeenMs = now - 4_000),
+                    ap("A0:40:A0:7C:33:E8", "NETGEAR47", 1, -63, util = 36, sta = 5),
+                    ap("FA:8F:CA:21:09:4B", "DIRECT-4B-HP LaserJet", 6, -70),
+                    ap("10:56:11:8E:72:C0", "Xfinity", 11, -76),
+                    ap("B4:75:0E:2D:91:17", "TP-Link_9117", 11, -84),
+                ),
+                own = OwnWifiLink("Ferguson Home", "3C:37:86:5A:10:21", 2437, -41),
+                lastResultsMs = now - 4_000
+            )
+        )
+
+        // Nine minutes of Bluetooth reception, with a 25-second drop four minutes ago (a microwave running).
+        val meter = ScanManager::class.java.getDeclaredField("reception").apply { isAccessible = true }.get(ScanManager) as ReceptionMeter
+        meter.reset()
+        val addresses = devices.map { it.address }
+        val startSec = now / 1000 - 540
+        for (k in 0 until 540) {
+            val sec = startSec + k
+            val n = if (k in 296..320) 7 else 27 + (k * 7 % 5)
+            repeat(n) { j -> meter.record(addresses[j % addresses.size], -66 + j % 7, sec * 1000 + j * 30) }
+        }
+        meter.tick((startSec + 540) * 1000, valid = true)
+
         // A rotation sensor, so the finder shows its direction pointer as it does on a phone.
         val sensors = ApplicationProvider.getApplicationContext<BluePulseApp>().getSystemService(SensorManager::class.java)
         shadowOf(sensors).addSensor(ShadowSensor.newInstance(Sensor.TYPE_ROTATION_VECTOR))
@@ -140,7 +180,8 @@ class StoreScreenshots {
         ScanManager.bluetoothAdapter?.setName("Pixel 8")
     }
 
-    private fun shoot(name: String, dark: Boolean = true, steps: () -> Unit = {}) {
+    /** [store] false: a check picture for the build folder, not the store listing. */
+    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, steps: () -> Unit = {}) {
         assumeTrue("Run with -Pbp.shots", System.getProperty("bp.shots") == "on")
         seed()
         val app = ApplicationProvider.getApplicationContext<BluePulseApp>()
@@ -160,7 +201,7 @@ class StoreScreenshots {
         val root = compose.activity.window.decorView
         val bmp = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(android.graphics.Canvas(bmp))
-        val dir = File(System.getProperty("user.dir"), "../fastlane/metadata/android/en-US/images/phoneScreenshots").apply { mkdirs() }
+        val dir = File(System.getProperty("user.dir"), if (store) "../fastlane/metadata/android/en-US/images/phoneScreenshots" else "build/screens").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -177,9 +218,27 @@ class StoreScreenshots {
     }
 
     private fun open(text: String) {
+        // Lazy lists only hold the rows on screen, so scroll the list to the row first.
+        runCatching { compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(text)) }
         val node = compose.onAllNodes(hasText(text)).onFirst()
         runCatching { node.performScrollTo() } // inside a scrolling column (the device screen)
-        node.performClick()
+        // A semantic click: a row scrolled just under the bottom bar would hand a touch to the bar instead.
+        node.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+    }
+
+    /** A bottom-bar tab: no scrolling. */
+    private fun tab(text: String) {
+        compose.onAllNodes(hasText(text)).onFirst().performClick()
+        compose.waitForIdle()
+    }
+
+    /** Opens the interference tab and waits for its first report. */
+    private fun interference() {
+        tab("Noise")
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(hasText("Interference: ", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.waitForIdle()
     }
 
@@ -191,7 +250,24 @@ class StoreScreenshots {
         scrollToDevices(); open("Car keys")
         open("Find this device (direction pointer)")
     }
-    @Test fun s5_trackers() = shoot("5_trackers") { open("Trackers") }
-    @Test fun s6_beacon() = shoot("6_beacon") { open("Beacon") }
+    @Test fun s5_trackers() = shoot("5_trackers") { tab("Trackers") }
+    @Test fun s6_beacon() = shoot("6_beacon") { tab("Tools"); open("Beacons & virtual peripheral") }
     @Test fun s7_light() = shoot("7_light", dark = false)
+    @Test fun s8_interference() = shoot("8_interference") { interference() }
+    @Test fun s9_interference_fixes() = shoot("9_interference_fixes") {
+        interference()
+        open("How to fix")
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Open Wi-Fi settings"))
+        compose.waitForIdle()
+    }
+
+    // Check pictures (build/screens), not for the store.
+    @Test fun c1_interference_sources() = shoot("c1_sources", store = false) {
+        interference()
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Bluetooth reception"))
+        compose.waitForIdle()
+    }
+    @Test fun c2_meter() = shoot("c2_meter", store = false) { interference(); open("Reception meter") }
+    @Test fun c3_wifi_finder() = shoot("c3_wifi_finder", store = false) { interference(); open("Find") }
+    @Test fun c4_light() = shoot("c4_light", dark = false, store = false) { interference() }
 }

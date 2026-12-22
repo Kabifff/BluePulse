@@ -32,11 +32,17 @@ import com.stpaulmesh.bluepulse.data.LinkState
 import com.stpaulmesh.bluepulse.data.Macro
 import com.stpaulmesh.bluepulse.data.PairedDeviceInfo
 import com.stpaulmesh.bluepulse.data.PairedDeviceManager
+import com.stpaulmesh.bluepulse.data.RadioKind
 import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.data.ScanManager
 import com.stpaulmesh.bluepulse.data.TrackerHistoryEntry
 import com.stpaulmesh.bluepulse.data.TrackerSoundPlayer
+import com.stpaulmesh.bluepulse.data.WifiScanner
+import com.stpaulmesh.bluepulse.data.WifiState
+import com.stpaulmesh.bluepulse.domain.BleEmitter
+import com.stpaulmesh.bluepulse.domain.InterferenceSourceAnalyzer
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
+import com.stpaulmesh.bluepulse.domain.SourcesReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
@@ -46,7 +52,11 @@ import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import com.stpaulmesh.bluepulse.update.AppUpdater
 import com.stpaulmesh.bluepulse.update.UpdateState
 import com.stpaulmesh.bluepulse.update.UpdaterProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -115,6 +125,40 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             autoReconnectEnabled = reconnect
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
+
+    // Interference sources: Bluetooth devices, Wi-Fi networks and reception drops, ranked.
+    private val sourceAnalyzer = InterferenceSourceAnalyzer()
+    val wifiState: StateFlow<WifiState> = WifiScanner.state
+    private val everySecond = flow {
+        while (true) {
+            emit(Unit)
+            delay(1_000)
+        }
+    }
+    val interference: StateFlow<SourcesReport?> = combine(ScanManager.state, WifiScanner.state, everySecond) { s, w, _ ->
+        val now = System.currentTimeMillis()
+        val bluetooth = s.devices.filter {
+            !it.isTrusted && now - it.lastSeenMs <= if (it.kind == RadioKind.CLASSIC) 120_000 else 15_000
+        }.map {
+            BleEmitter(
+                address = it.address,
+                name = it.nickname?.takeIf { n -> n.isNotBlank() } ?: it.name?.takeIf { n -> n.isNotBlank() }
+                    ?: if (it.trackerType.isTracker) it.trackerType.label else "Unnamed device …${it.address.takeLast(5)}",
+                rssi = it.rssi,
+                advIntervalMs = it.advIntervalMs,
+                classic = it.kind == RadioKind.CLASSIC,
+                maker = it.companyName
+            )
+        }
+        sourceAnalyzer.analyze(bluetooth, w.aps, w.own, ScanManager.receptionHistory(), now)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Wi-Fi scanning runs only while a screen that needs it is open. */
+    fun acquireWifi(fast: Boolean) = WifiScanner.acquire(fast)
+    fun releaseWifi(fast: Boolean) = WifiScanner.release(fast)
+    fun refreshWifi() = WifiScanner.refresh()
+    fun routerUrl(): String? = WifiScanner.routerAddress()?.let { "http://$it" }
+    fun receptionHistory() = ScanManager.receptionHistory()
 
     private val _beaconStatus = MutableStateFlow(BeaconStatus())
     val beaconStatus: StateFlow<BeaconStatus> = _beaconStatus

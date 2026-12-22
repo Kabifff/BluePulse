@@ -20,12 +20,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder
 import com.stpaulmesh.bluepulse.decoder.BeaconParser
 import com.stpaulmesh.bluepulse.decoder.toHex
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.AssignedNumbers
+import com.stpaulmesh.bluepulse.domain.ReceptionMeter
+import com.stpaulmesh.bluepulse.domain.ReceptionSecond
 import com.stpaulmesh.bluepulse.domain.RssiSample
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerDetectorEngine
@@ -81,6 +84,10 @@ object ScanManager {
     /** Favorites heard during this scan session, and when — for the "left behind" alert. */
     private val favoritePresence = ConcurrentHashMap<String, Long>()
     private val leftBehindNotified = ConcurrentHashMap.newKeySet<String>()
+    /** Packets heard per second, for spotting interference that no scan can name. */
+    private val reception = ReceptionMeter()
+    private var scanStartedMs = 0L
+    private var lastAsleepMs = 0L
 
     private var scanJob: Job? = null
     private var tickerJob: Job? = null
@@ -111,6 +118,8 @@ object ScanManager {
         tickerJob?.cancel()
         favoritePresence.clear()
         leftBehindNotified.clear()
+        reception.restart()
+        scanStartedMs = System.currentTimeMillis()
         _state.update { it.copy(isScanning = true, error = null) }
         scanJob = scope.launch {
             BleScannerRepository(bluetoothAdapter).startScan()
@@ -141,6 +150,7 @@ object ScanManager {
         records.clear()
         rssiHistory.clear()
         advTimes.clear()
+        reception.reset()
         followerAlerts.clear()
         trackerEngine.reset()
         publish()
@@ -210,6 +220,18 @@ object ScanManager {
     fun rssiHistory(address: String): List<RssiPoint> =
         rssiHistory[address]?.let { synchronized(it) { it.toList() } } ?: emptyList()
 
+    fun receptionHistory(): List<ReceptionSecond> = reception.history()
+
+    /**
+     * Android slows unfiltered scans while the screen is off and needs a moment after starting, so those
+     * seconds would look like interference. They're marked and left out.
+     */
+    private fun receptionValid(now: Long): Boolean {
+        val awake = runCatching { appContext.getSystemService(PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
+        if (!awake) lastAsleepMs = now
+        return _state.value.isScanning && awake && now - scanStartedMs > 5_000 && now - lastAsleepMs > 5_000
+    }
+
     @SuppressLint("MissingPermission")
     private fun onResult(result: ScanResult) {
         val now = System.currentTimeMillis()
@@ -234,6 +256,7 @@ object ScanManager {
             estimateAdvertisingIntervalMs(times.toList())
         }
         _samples.tryEmit(RssiPoint(address, now, result.rssi))
+        reception.record(address, result.rssi, now)
 
         // Trackers
         val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty())
@@ -409,6 +432,7 @@ object ScanManager {
 
     private fun publish() {
         val now = System.currentTimeMillis()
+        reception.tick(now, receptionValid(now))
         records.entries.removeIf {
             val limit = if (it.value.kind == RadioKind.CLASSIC) FORGET_CLASSIC_AFTER_MS else FORGET_AFTER_MS
             now - it.value.lastSeenMs > limit

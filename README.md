@@ -2,7 +2,7 @@
 
 **2.4 GHz Spectrum & Bluetooth Diagnostic Tool** for Android and Windows.
 
-Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.4 GHz band is, finds lost devices with a direction pointer, decodes beacons and raw advertising packets, talks to GATT services and serial devices, and warns you about item trackers that seem to be following you. On Android it also manages your paired devices and their audio, keeps a connection history, and turns the phone into a Bluetooth keyboard and remote.
+Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.4 GHz band is, shows what's interfering with Bluetooth and how to fix it, finds lost devices with a direction pointer, decodes beacons and raw advertising packets, talks to GATT services and serial devices, and warns you about item trackers that seem to be following you. On Android it also manages your paired devices and their audio, keeps a connection history, and turns the phone into a Bluetooth keyboard and remote.
 
 Copyright © 2026 Christopher Ferguson — free software under the [GNU GPL v3.0 or later](LICENSE).
 
@@ -50,6 +50,19 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Trusted devices excluded from the interference rating | ✓ | ✓ |
 | CSV export | ✓ (share sheet) | ✓ |
 | Background monitoring with notification, home-screen widget | ✓ | |
+
+### Interference
+
+On Android it's the **Noise** tab; on Windows, the **Interference** tab next to Finder.
+
+| | Android | Windows |
+|---|:-:|:-:|
+| Ranked list of what's disturbing Bluetooth: nearby Wi-Fi networks, your own Wi-Fi connection, busy Bluetooth devices and crowds | ✓ | ✓ |
+| Map of the 2.4 GHz band showing which Wi-Fi networks sit on top of Bluetooth, and the quietest channel for your router | ✓ | ✓ |
+| Step-by-step fixes for each source, with buttons for Wi-Fi settings, your router's settings page, and "Mark as mine" | ✓ | ✓ |
+| Find any source: direction pointer for Bluetooth devices and Wi-Fi routers | ✓ | Warmer / colder |
+| Spots reception drops caused by things no scan can see (microwave ovens, USB 3 gear, wireless cameras) | ✓ | ✓ |
+| Reception meter for hunting those down | ✓ | ✓ (separate window) |
 
 ### Trackers
 
@@ -104,7 +117,7 @@ See [docs/BLUETOOTH_APP_RESEARCH.md](docs/BLUETOOTH_APP_RESEARCH.md) for the 50 
 
 ### Broadcasting (Android)
 
-Turn the phone into a test device: a connectable peripheral, or an iBeacon, AltBeacon, Eddystone-UID or Eddystone-URL beacon.
+In **Tools › Beacons & virtual peripheral**, turn the phone into a test device: a connectable peripheral, or an iBeacon, AltBeacon, Eddystone-UID or Eddystone-URL beacon.
 
 ### Updates (Android, GitHub build)
 
@@ -136,6 +149,17 @@ Your own trackers don't raise "following you" alerts, and the left-behind alert 
 
 A Tile that's connected to the Tile app on this phone may stop advertising, so the scanner can't hear it. For saved devices the finder then reads the signal over a direct Bluetooth connection, sharing the Tile app's connection when there is one, so the arrow keeps working. Ringing your own Tile needs the key that only the Tile app has. If the Tile app is installed, **Ring in Tile app** opens it so you can ring the Tile there, then come back to the arrow.
 
+## How the interference finder works
+
+Phones and PCs can't measure raw radio energy, so Blue Pulse works from what their Bluetooth and Wi-Fi radios do report, and ranks each likely source from 0 to 100:
+
+- **Wi-Fi networks on 2.4 GHz** are the usual culprit. A network scores higher the stronger it is, the wider its channel (a 40 MHz channel covers about half the band Bluetooth hops across) and the busier it says it is (many routers announce how much of the time their channel is in use). Networks on 5 and 6 GHz don't affect Bluetooth and are left out. Blue Pulse also works out which of channels 1, 6 and 11 is quietest for your own router.
+- **Your own Wi-Fi connection** gets its own entry when it's on 2.4 GHz, because Wi-Fi and Bluetooth usually share one radio chip and antenna and take turns. If your router's 5 GHz network is in range, Blue Pulse names it.
+- **Bluetooth devices** score by signal strength and how often they transmit. One device only uses a sliver of airtime, so on its own it never ranks above medium; a large crowd gets its own entry, since it mainly slows down finding and pairing.
+- **Things no scan can see.** Microwave ovens, USB 3 ports and drives, and wireless cameras don't show up in any scan. But while one runs, the radio suddenly hears far fewer packets from devices that are still there. Blue Pulse counts packets every second and flags drops of more than half that last 3 seconds or more, as long as the same devices are heard again afterwards (so they didn't just leave) and the packets that did get through weren't much weaker (so you didn't just walk away). The reception meter then lets you hunt the culprit: switch on a suspect and carry the phone or laptop toward it; reception gets worse the closer you get.
+
+Every source has a **Find** button (the same direction pointer and warmer/colder finder used for lost devices, which now also tracks Wi-Fi routers) and numbered fixes.
+
 ## Building from source
 
 ### Android
@@ -162,6 +186,8 @@ Without it, the release builds come out unsigned (`app-github-release-unsigned.a
 ### Windows
 
 Requirements: Python 3.12 (64-bit) and, for the installer, [NSIS 3](https://nsis.sourceforge.io).
+
+Tests (they run on any computer): `cd bluepulse_windows` then `python -m unittest discover tests`. The build script runs them first.
 
 ```
 cd bluepulse_windows
@@ -190,8 +216,8 @@ The Android app meets F-Droid's rules: it's GPL-3.0, uses only free libraries fr
 ```
 app/                         Android app (Kotlin + Jetpack Compose)
   src/main/java/com/stpaulmesh/bluepulse/
-    data/        scanner, GATT client, SPP serial, paired devices, favorites, tracker and connection history
-    domain/      interference analyzer, direction finder, tracker detector, names
+    data/        Bluetooth and Wi-Fi scanners, GATT client, SPP serial, paired devices, favorites, tracker and connection history
+    domain/      interference analyzer and sources, direction finder, tracker detector, names
     decoder/     advertising packets, beacons, GATT values
     advertiser/  virtual peripheral and beacon broadcaster
     hid/         phone-as-keyboard/mouse (HID device profile)
@@ -203,6 +229,8 @@ app/                         Android app (Kotlin + Jetpack Compose)
 bluepulse_windows/           Windows app (Python + CustomTkinter + Bleak)
   bluepulse_desktop.py       app
   bluepulse_ble.py           names, beacons and value decoding
+  bluepulse_interference.py  interference sources (same rules as the Android app) and netsh parsing
+  tests/                     tests for the interference rules
   build_windows.bat
   installer/bluepulse.nsi
 shared/bluetooth_names.json  company, service and characteristic names used by both apps
@@ -214,6 +242,8 @@ shared/bluetooth_names.json  company, service and characteristic names used by b
 - Connection history and per-device volume rules work through Android's connect/disconnect broadcasts, so they keep working when Blue Pulse is closed.
 - Some device-manager actions (connect audio, unpair, battery, codec) use Android calls that not every phone allows apps to make. Blue Pulse tells you when a phone refuses and points you to Bluetooth settings.
 - The GitHub build only goes online if you turn on updates, and then only to github.com. The store build (F-Droid / Google Play) has no internet permission at all.
+- Android only lists nearby Wi-Fi networks to apps allowed to use Location, and only while Location is on, so the Interference screen asks for it. Windows 11 24H2 and later likewise need Location services turned on (Settings › Privacy & security › Location, including "Let desktop apps access your location") before they list Wi-Fi networks. Blue Pulse doesn't use either to find where you are.
+- Android allows apps four Wi-Fi scans every two minutes, so finding a Wi-Fi router other than the one you're connected to updates slowly. Turning off Developer options › Wi-Fi scan throttling makes it live.
 - Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and none of your scan, location or device data ever leaves the phone.
 - Distance is a rough estimate from signal strength (assumes −59 dBm at 1 m). Walls, bodies and antennas change it a lot.
 - Tracker alerts are a helpful hint, not a guarantee: trackers that change their address often can slip past.
