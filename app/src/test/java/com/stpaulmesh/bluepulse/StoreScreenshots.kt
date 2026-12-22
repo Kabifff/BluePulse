@@ -125,6 +125,12 @@ class StoreScreenshots {
             RssiPoint(keys, now - s * 1_000L, (-71 + (60 - s) * 16 / 60 + (if (s % 3 == 0) -2 else 1)).coerceAtMost(-52))
         })
 
+        // The car keys' Tile is the user's own, so it's listed under "My trackers".
+        ApplicationProvider.getApplicationContext<BluePulseApp>().settings.apply {
+            claimTracker(keys, "Car keys", TrackerType.TILE.name)
+            markFavoriteSeen(keys, now - 2_000, 44.9537, -93.0900)
+        }
+
         // A tracker seen on a few outings (downtown, Cathedral Hill, Highland Park).
         val tags = ScanManager.trackerHistory
         tags.clear()
@@ -182,7 +188,10 @@ class StoreScreenshots {
         val vm = ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainViewModel::class.java)
         compose.setContent {
             BluePulseTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
-                BluePulseRoot(viewModel = vm, withBluetooth = {}, onExportCsv = {}, onOpenMap = { _, _, _ -> }, onMessage = {})
+                BluePulseRoot(
+                    viewModel = vm, withBluetooth = {}, onExportCsv = {}, onOpenMap = { _, _, _ -> }, onMessage = {},
+                    onShareText = { _, _ -> }, onSendFile = {}, onShareApp = {}, onMakeDiscoverable = {}, onOpenBluetoothSettings = {}
+                )
             }
         }
         compose.waitForIdle()
@@ -242,7 +251,7 @@ class StoreScreenshots {
         open("Find this device (direction pointer)")
     }
     @Test fun s5_trackers() = shoot("5_trackers") { tab("Trackers") }
-    @Test fun s6_beacon() = shoot("6_beacon") { tab("Beacon") }
+    @Test fun s6_beacon() = shoot("6_beacon") { tab("Tools"); open("Beacons & virtual peripheral") }
     @Test fun s7_light() = shoot("7_light", dark = false)
     @Test fun s8_interference() = shoot("8_interference") { interference() }
     @Test fun s9_interference_fixes() = shoot("9_interference_fixes") {

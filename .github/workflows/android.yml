@@ -39,32 +39,36 @@ jobs:
           chmod +x gradlew
           version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
           mkdir -p dist
-          ./gradlew test assembleRelease
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "dist/BluePulse-$version.apk"
+          ./gradlew test assembleGithubRelease
+          if [ -f app/build/outputs/apk/github/release/app-github-release.apk ]; then
+            # The in-app updater (GitHub build) looks for BluePulse-<version>.apk on the latest
+            # release; the Release workflow adds SHA256SUMS.txt, which the updater checks.
+            cp app/build/outputs/apk/github/release/app-github-release.apk "dist/BluePulse-$version.apk"
           else
-            # No signing key in the repo's secrets: the release build is unsigned (the way F-Droid
-            # wants it), so also make a debug build that phones will install.
-            ./gradlew assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/BluePulse-$version-test.apk"
+            # No signing key in the repo's secrets: the release build is unsigned, so also make a
+            # debug build that phones will install. The in-app updater skips "-test" APKs.
+            ./gradlew assembleGithubDebug
+            cp app/build/outputs/apk/github/debug/app-github-debug.apk "dist/BluePulse-$version-test.apk"
           fi
 
       - name: Check the build F-Droid makes
-        # Unsigned, with no Google Play services code and no encrypted dependency list
-        # (see store/fdroid/com.stpaulmesh.bluepulse.yml).
+        # F-Droid builds the store flavor: unsigned, with no updater, no Google Play services code
+        # and no encrypted dependency list (see store/fdroid/com.stpaulmesh.bluepulse.yml).
         run: |
-          apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          if [ ! -f "$apk" ]; then
-            env -u BLUEPULSE_KEYSTORE_FILE ./gradlew assembleRelease
-          fi
+          env -u BLUEPULSE_KEYSTORE_FILE ./gradlew assembleStoreRelease
+          apk=app/build/outputs/apk/store/release/app-store-release-unsigned.apk
           dexdump="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)dexdump"
           if "$dexdump" "$apk" | grep -E "Class descriptor *: 'Lcom/google/(android/gms|firebase)/"; then
             echo "::error::The APK has Google Play services code in it."
             exit 1
           fi
+          if "$dexdump" "$apk" | grep -q "Class descriptor *: 'Lcom/stpaulmesh/bluepulse/update/GithubAppUpdater"; then
+            echo "::error::The store APK has the GitHub self-updater in it."
+            exit 1
+          fi
           ls -la "$apk"
 
-      - name: Upload APK
+      - name: Upload APK (GitHub Releases build)
         uses: actions/upload-artifact@v4
         with:
           name: blue-pulse-android

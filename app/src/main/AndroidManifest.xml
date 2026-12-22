@@ -22,6 +22,16 @@
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
+    <!-- Lets "Send via Bluetooth" find the system Bluetooth share target on Android 11+ -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <!-- To offer "Ring in Tile app" for your own Tile when the Tile app is installed. -->
+        <package android:name="com.thetileapp.tile" />
+    </queries>
+
     <application
         android:name=".BluePulseApp"
         android:allowBackup="true"
@@ -46,6 +56,30 @@
             android:name=".service.BleBackgroundService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- Logs Bluetooth connects/disconnects and applies per-device volume rules (exempt from implicit-broadcast limits) -->
+        <receiver
+            android:name=".service.BluetoothEventReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".service.MonitorTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_pulse"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
 
         <receiver
             android:name=".widget.BluePulseWidgetReceiver"

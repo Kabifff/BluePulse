@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -57,7 +61,9 @@ fun BeaconScreen(
     onStart: (BeaconConfig) -> Unit,
     onError: (String) -> Unit,
     onStop: () -> Unit,
-    bottomBar: @Composable () -> Unit
+    bottomBar: @Composable () -> Unit,
+    /** Shown as a back arrow when the screen is opened from Tools. */
+    onBack: (() -> Unit)? = null
 ) {
     var format by rememberSaveable { mutableStateOf(BeaconFormat.CUSTOM) }
     var uuid by rememberSaveable { mutableStateOf(DEFAULT_BEACON_UUID) }
@@ -67,7 +73,16 @@ fun BeaconScreen(
     var url by rememberSaveable { mutableStateOf("https://stpaulmesh.com") }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Virtual Peripheral & Beacons") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Virtual Peripheral & Beacons") },
+                navigationIcon = {
+                    if (onBack != null) IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        },
         bottomBar = bottomBar
     ) { padding ->
         Column(

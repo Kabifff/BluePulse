@@ -24,8 +24,8 @@ android {
         applicationId = "com.stpaulmesh.bluepulse"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.2.0"
+        versionCode = 5
+        versionName = "1.3.0"
     }
 
     val storePath = signingValue("storeFile", "BLUEPULSE_KEYSTORE_FILE")
@@ -37,6 +37,22 @@ android {
                 keyAlias = signingValue("keyAlias", "BLUEPULSE_KEY_ALIAS")
                 keyPassword = signingValue("keyPassword", "BLUEPULSE_KEY_PASSWORD")
             }
+        }
+    }
+
+    // Two builds:
+    //  github: the APK on GitHub Releases, with the opt-in self-updater.
+    //  store:  for F-Droid and Google Play, which deliver updates themselves. The updater code and
+    //          the INTERNET / REQUEST_INSTALL_PACKAGES permissions are left out entirely.
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            buildConfigField("String", "UPDATE_REPO", "\"Kabifff/BluePulse\"")
+        }
+        create("store") {
+            dimension = "distribution"
+            buildConfigField("String", "UPDATE_REPO", "\"\"")
         }
     }
 
@@ -79,7 +95,7 @@ android {
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
-        // Store screenshots: ./gradlew :app:testDebugUnitTest --tests '*StoreScreenshots*' -Pbp.shots
+        // Store screenshots: ./gradlew :app:testStoreDebugUnitTest --tests '*StoreScreenshots*' -Pbp.shots
         // Left out of ordinary test runs, so they don't start Robolectric.
         unitTests.all {
             it.systemProperty("bp.shots", if (project.hasProperty("bp.shots")) "on" else "off")

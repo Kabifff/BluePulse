@@ -10,6 +10,7 @@
 package com.stpaulmesh.bluepulse
 
 import android.app.Application
+import com.stpaulmesh.bluepulse.data.ConnectionHistoryStore
 import com.stpaulmesh.bluepulse.data.ScanManager
 import com.stpaulmesh.bluepulse.data.SettingsStore
 import com.stpaulmesh.bluepulse.data.WifiScanner
@@ -17,10 +18,13 @@ import com.stpaulmesh.bluepulse.data.WifiScanner
 class BluePulseApp : Application() {
     lateinit var settings: SettingsStore
         private set
+    lateinit var connectionHistory: ConnectionHistoryStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
+        connectionHistory = ConnectionHistoryStore(this)
         ScanManager.init(this, settings)
         WifiScanner.init(this)
     }

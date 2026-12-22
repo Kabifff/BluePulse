@@ -76,7 +76,9 @@ fun DeviceDetailScreen(
     onRename: (String?) -> Unit,
     onPair: () -> Unit,
     onFind: () -> Unit,
-    onInspectGatt: () -> Unit
+    onInspectGatt: () -> Unit,
+    onPlaySound: () -> Unit = {},
+    onConnectionHistory: () -> Unit = {}
 ) {
     var lastKnown by remember { mutableStateOf(device) }
     if (device != null) lastKnown = device
@@ -127,6 +129,13 @@ fun DeviceDetailScreen(
                                 "This tracker has stayed near you for a long time or across several places. If it isn't yours, use Find to locate it.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        if (d.isConnectable) {
+                            OutlinedButton(onClick = onPlaySound, modifier = Modifier.padding(top = 6.dp)) { Text("Play sound on tracker") }
+                            Text(
+                                "Most trackers only beep when they're away from their owner.",
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
@@ -191,6 +200,8 @@ fun DeviceDetailScreen(
                 }
                 if (bondState != BluetoothDevice.BOND_BONDED) {
                     OutlinedButton(onClick = onPair, modifier = Modifier.weight(1f)) { Text("Pair") }
+                } else {
+                    OutlinedButton(onClick = onConnectionHistory, modifier = Modifier.weight(1f)) { Text("Connection history") }
                 }
             }
         }

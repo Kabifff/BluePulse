@@ -44,12 +44,15 @@ fun SettingsScreen(
     autoReconnect: Boolean,
     alertFavorites: Boolean,
     alertNewDevices: Boolean,
+    alertLeftBehind: Boolean,
     onThemeMode: (ThemeMode) -> Unit,
     onDynamicColor: (Boolean) -> Unit,
     onAutoReconnect: (Boolean) -> Unit,
     onAlertFavorites: (Boolean) -> Unit,
     onAlertNewDevices: (Boolean) -> Unit,
+    onAlertLeftBehind: (Boolean) -> Unit,
     onOpenPaired: () -> Unit,
+    updates: (@Composable () -> Unit)? = null,
     bottomBar: @Composable () -> Unit
 ) {
     Scaffold(
@@ -100,6 +103,12 @@ fun SettingsScreen(
                         onChange = onAlertFavorites
                     )
                     SettingSwitch(
+                        title = "Left-behind warning",
+                        subtitle = "While scanning, warn if a favorite drops out of range for 2 minutes",
+                        checked = alertLeftBehind,
+                        onChange = onAlertLeftBehind
+                    )
+                    SettingSwitch(
                         title = "Every new device",
                         subtitle = "Notify the first time each device is heard this session (can be noisy)",
                         checked = alertNewDevices,
@@ -125,6 +134,8 @@ fun SettingsScreen(
                     OutlinedButton(onClick = onOpenPaired, modifier = Modifier.padding(top = 8.dp)) { Text("Paired devices") }
                 }
             }
+
+            updates?.invoke()
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {

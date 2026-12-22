@@ -28,7 +28,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -117,11 +116,10 @@ class GattInspectorRepository(private val context: Context) {
 
     private val _uartProfile = MutableStateFlow<UartProfile?>(null)
     val uartProfile: StateFlow<UartProfile?> = _uartProfile
-    private val _uartText = MutableStateFlow("")
-    val uartText: StateFlow<String> = _uartText
-    private val _uartLines = MutableSharedFlow<String>(extraBufferCapacity = 128)
-    val uartLines: SharedFlow<String> = _uartLines
-    private val uartLineBuffer = StringBuilder()
+    /** Scroll-back of the serial terminal. */
+    val uartBuffer = SerialTextBuffer()
+    val uartText: StateFlow<String> = uartBuffer.text
+    val uartLines: SharedFlow<String> = uartBuffer.lines
     @Volatile private var uartActive = false
 
     private var bluetoothGatt: BluetoothGatt? = null
@@ -143,7 +141,7 @@ class GattInspectorRepository(private val context: Context) {
         _notifying.value = emptySet()
         _summary.value = emptyList()
         _log.value = emptyList()
-        _uartText.value = ""
+        uartBuffer.clear()
         _uartProfile.value = null
         uartActive = false
         _message.value = null
@@ -287,15 +285,16 @@ class GattInspectorRepository(private val context: Context) {
         scope.launch {
             if (setNotifyNow(tx, true)) {
                 uartActive = true
-                appendUart("— ${profile.name} connected —\n")
+                uartBuffer.appendLocal("— ${profile.name} connected —")
             }
         }
     }
 
-    fun sendUart(text: String) {
+    fun sendUart(text: String) = sendUartBytes(text.toByteArray(Charsets.UTF_8))
+
+    fun sendUartBytes(bytes: ByteArray) {
         val profile = _uartProfile.value ?: return
         val rx = findCharacteristic(profile.service, profile.rx) ?: return
-        val bytes = text.toByteArray(Charsets.UTF_8)
         scope.launch {
             val chunk = (_mtu.value - 3).coerceAtLeast(20)
             var i = 0
@@ -311,29 +310,9 @@ class GattInspectorRepository(private val context: Context) {
         }
     }
 
-    fun clearUart() {
-        _uartText.value = ""
-    }
+    fun clearUart() = uartBuffer.clear()
 
-    private fun appendUart(s: String) {
-        _uartText.update { (it + s).takeLast(20_000) }
-    }
-
-    private fun onUartData(value: ByteArray) {
-        val text = String(value, Charsets.UTF_8)
-        appendUart(text)
-        synchronized(uartLineBuffer) {
-            uartLineBuffer.append(text)
-            var nl = uartLineBuffer.indexOf("\n")
-            while (nl >= 0) {
-                val line = uartLineBuffer.substring(0, nl).trimEnd('\r')
-                uartLineBuffer.delete(0, nl + 1)
-                _uartLines.tryEmit(line)
-                nl = uartLineBuffer.indexOf("\n")
-            }
-            if (uartLineBuffer.length > 4_096) uartLineBuffer.setLength(0)
-        }
-    }
+    private fun onUartData(value: ByteArray) = uartBuffer.appendIncoming(value)
 
     // ---------------------------------------------------------------- after connecting
 

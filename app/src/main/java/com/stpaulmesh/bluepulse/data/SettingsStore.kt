@@ -15,13 +15,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 
-/** A device the user starred, with an optional custom name and where/when it was last seen. */
+/**
+ * A device the user starred, with an optional custom name and where/when it was last seen.
+ * [owned] marks a tracker the user said is theirs (like the Tile on their wallet): it's listed
+ * under "My trackers" and never raises a "following you" alert. [trackerType] is the
+ * [com.stpaulmesh.bluepulse.domain.TrackerType] name it was claimed as.
+ */
 data class Favorite(
     val nickname: String? = null,
     val lastSeenMs: Long = 0,
     val lat: Double? = null,
-    val lon: Double? = null
+    val lon: Double? = null,
+    val owned: Boolean = false,
+    val trackerType: String? = null
 )
+
+/** A saved terminal command: one tap sends [value] (text, or hex bytes when [hex]). */
+data class Macro(val label: String, val value: String, val hex: Boolean = false)
+
+/**
+ * What to do when a paired audio device connects: set the media volume to [volumePercent]
+ * (0-100, or null to leave it alone) and optionally press "play".
+ */
+data class AudioRule(val volumePercent: Int? = null, val resumePlayback: Boolean = false)
 
 /** Small persistent settings: theme, alerts, favorites and the trusted-device list. */
 class SettingsStore(context: Context) {
@@ -47,6 +63,28 @@ class SettingsStore(context: Context) {
 
     private val _favorites = MutableStateFlow(loadFavorites())
     val favorites: StateFlow<Map<String, Favorite>> = _favorites
+
+    private val _alertLeftBehind = MutableStateFlow(prefs.getBoolean(KEY_ALERT_LEFT, false))
+    val alertLeftBehind: StateFlow<Boolean> = _alertLeftBehind
+
+    private val _macros = MutableStateFlow(loadMacros())
+    val macros: StateFlow<List<Macro>> = _macros
+
+    private val _audioRules = MutableStateFlow(loadAudioRules())
+    val audioRules: StateFlow<Map<String, AudioRule>> = _audioRules
+
+    private val _updatesEnabled = MutableStateFlow(prefs.getBoolean(KEY_UPDATES, false))
+    /** Opt-in: off until the user turns it on. While off, Blue Pulse never contacts the update server. */
+    val updatesEnabled: StateFlow<Boolean> = _updatesEnabled
+
+    fun setUpdatesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UPDATES, enabled).apply()
+        _updatesEnabled.value = enabled
+    }
+
+    var lastUpdateCheckMs: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
 
     @Volatile
     private var trusted: Set<String> = prefs.getStringSet(KEY_TRUSTED, emptySet())!!.toSet()
@@ -76,6 +114,58 @@ class SettingsStore(context: Context) {
         _alertNewDevices.value = enabled
     }
 
+    fun setAlertLeftBehind(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ALERT_LEFT, enabled).apply()
+        _alertLeftBehind.value = enabled
+    }
+
+    @Synchronized
+    fun setMacro(index: Int, macro: Macro?) {
+        val list = _macros.value.toMutableList()
+        while (list.size <= index) list.add(Macro("", ""))
+        list[index] = macro ?: Macro("", "")
+        val arr = org.json.JSONArray()
+        list.forEach { m -> arr.put(JSONObject().put("label", m.label).put("value", m.value).put("hex", m.hex)) }
+        prefs.edit().putString(KEY_MACROS, arr.toString()).apply()
+        _macros.value = list
+    }
+
+    private fun loadMacros(): List<Macro> {
+        val stored = runCatching {
+            val arr = org.json.JSONArray(prefs.getString(KEY_MACROS, null) ?: return@runCatching null)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                Macro(o.optString("label"), o.optString("value"), o.optBoolean("hex"))
+            }
+        }.getOrNull()
+        return stored ?: List(MACRO_COUNT) { Macro("", "") }
+    }
+
+    fun audioRule(address: String): AudioRule? = _audioRules.value[address]
+
+    @Synchronized
+    fun setAudioRule(address: String, rule: AudioRule?) {
+        val map = _audioRules.value.toMutableMap()
+        if (rule == null || (rule.volumePercent == null && !rule.resumePlayback)) map.remove(address) else map[address] = rule
+        val root = JSONObject()
+        map.forEach { (addr, r) ->
+            root.put(addr, JSONObject().apply {
+                r.volumePercent?.let { put("volume", it) }
+                put("resume", r.resumePlayback)
+            })
+        }
+        prefs.edit().putString(KEY_AUDIO_RULES, root.toString()).apply()
+        _audioRules.value = map
+    }
+
+    private fun loadAudioRules(): Map<String, AudioRule> = runCatching {
+        val root = JSONObject(prefs.getString(KEY_AUDIO_RULES, "{}")!!)
+        root.keys().asSequence().associateWith { addr ->
+            val o = root.getJSONObject(addr)
+            AudioRule(if (o.has("volume")) o.getInt("volume") else null, o.optBoolean("resume"))
+        }
+    }.getOrDefault(emptyMap())
+
     fun isTrusted(address: String): Boolean = address in trusted
 
     @Synchronized
@@ -101,6 +191,25 @@ class SettingsStore(context: Context) {
         saveFavorites(map)
     }
 
+    /** Saves a tracker as the user's own, under [nickname] (like "Wallet"). */
+    @Synchronized
+    fun claimTracker(address: String, nickname: String, trackerType: String) {
+        val current = _favorites.value[address] ?: Favorite()
+        val updated = current.copy(
+            nickname = nickname.trim().takeIf { it.isNotEmpty() } ?: current.nickname,
+            owned = true,
+            trackerType = trackerType
+        )
+        saveFavorites(_favorites.value + (address to updated))
+    }
+
+    /** Undoes [claimTracker]: the device stays a favorite, but is no longer "mine". */
+    @Synchronized
+    fun unclaimTracker(address: String) {
+        val current = _favorites.value[address] ?: return
+        saveFavorites(_favorites.value + (address to current.copy(owned = false)))
+    }
+
     @Synchronized
     fun markFavoriteSeen(address: String, timeMs: Long, lat: Double?, lon: Double?) {
         val current = _favorites.value[address] ?: return
@@ -116,6 +225,8 @@ class SettingsStore(context: Context) {
                 put("lastSeenMs", f.lastSeenMs)
                 f.lat?.let { put("lat", it) }
                 f.lon?.let { put("lon", it) }
+                if (f.owned) put("owned", true)
+                f.trackerType?.let { put("trackerType", it) }
             })
         }
         prefs.edit().putString(KEY_FAVORITES, root.toString()).apply()
@@ -130,18 +241,26 @@ class SettingsStore(context: Context) {
                 nickname = o.optString("nickname").takeIf { it.isNotEmpty() },
                 lastSeenMs = o.optLong("lastSeenMs"),
                 lat = if (o.has("lat")) o.getDouble("lat") else null,
-                lon = if (o.has("lon")) o.getDouble("lon") else null
+                lon = if (o.has("lon")) o.getDouble("lon") else null,
+                owned = o.optBoolean("owned"),
+                trackerType = o.optString("trackerType").takeIf { it.isNotEmpty() }
             )
         }
     }.getOrDefault(emptyMap())
 
-    private companion object {
-        const val KEY_THEME = "theme_mode"
-        const val KEY_DYNAMIC = "dynamic_color"
-        const val KEY_RECONNECT = "auto_reconnect"
-        const val KEY_TRUSTED = "trusted_devices"
-        const val KEY_FAVORITES = "favorites_json"
-        const val KEY_ALERT_FAV = "alert_favorites"
-        const val KEY_ALERT_NEW = "alert_new_devices"
+    companion object {
+        const val MACRO_COUNT = 6
+        private const val KEY_ALERT_LEFT = "alert_left_behind"
+        private const val KEY_UPDATES = "updates_enabled"
+        private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
+        private const val KEY_MACROS = "terminal_macros"
+        private const val KEY_AUDIO_RULES = "audio_rules"
+        private const val KEY_THEME = "theme_mode"
+        private const val KEY_DYNAMIC = "dynamic_color"
+        private const val KEY_RECONNECT = "auto_reconnect"
+        private const val KEY_TRUSTED = "trusted_devices"
+        private const val KEY_FAVORITES = "favorites_json"
+        private const val KEY_ALERT_FAV = "alert_favorites"
+        private const val KEY_ALERT_NEW = "alert_new_devices"
     }
 }
