@@ -36,8 +36,14 @@ enum class SerialState(val label: String) {
  */
 class ClassicSerialRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+
+    /** The socket in use, or the one still connecting. Closing it is the only way to stop a blocked connect(). */
     private var socket: BluetoothSocket? = null
     private var readJob: Job? = null
+
+    /** Goes up with every connect and disconnect, so an attempt that has been replaced can tell. */
+    private var attempt = 0
 
     val buffer = SerialTextBuffer()
 
@@ -51,29 +57,37 @@ class ClassicSerialRepository {
     fun connect(address: String) {
         if (connectedAddress == address && _state.value == SerialState.CONNECTED) return
         disconnect()
-        connectedAddress = address
-        _state.value = SerialState.CONNECTING
-        readJob = scope.launch {
+        val id = synchronized(lock) {
+            connectedAddress = address
+            _state.value = SerialState.CONNECTING
+            ++attempt
+        }
+        val job = scope.launch {
             val adapter = ScanManager.bluetoothAdapter
             val device = runCatching { adapter?.getRemoteDevice(address) }.getOrNull()
             if (device == null) {
-                fail("This device isn't available.")
+                fail(id, "This device isn't available.")
                 return@launch
             }
             runCatching { adapter?.cancelDiscovery() } // discovery slows RFCOMM connects down a lot
-            val s = openSocket { device.createRfcommSocketToServiceRecord(SPP_UUID) }
-                ?: openSocket { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) }
+            val s = openSocket(id) { device.createRfcommSocketToServiceRecord(SPP_UUID) }
+                ?: openSocket(id) { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) }
                 // Some cheap modules only answer on channel 1 without an SDP record.
-                ?: openSocket {
+                ?: openSocket(id) {
                     device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
                         .invoke(device, 1) as BluetoothSocket
                 }
             if (s == null) {
-                fail("Couldn't open a serial connection. Is the device paired, powered and not connected to another phone?")
+                fail(id, "Couldn't open a serial connection. Is the device paired, powered and not connected to another phone?")
                 return@launch
             }
-            socket = s
-            _state.value = SerialState.CONNECTED
+            val current = synchronized(lock) {
+                (id == attempt).also { if (it) _state.value = SerialState.CONNECTED }
+            }
+            if (!current) {
+                runCatching { s.close() }
+                return@launch
+            }
             buffer.appendLocal("— Serial (SPP) connected —")
             val input = s.inputStream
             val bytes = ByteArray(1024)
@@ -86,33 +100,48 @@ class ClassicSerialRepository {
             } catch (_: IOException) {
                 // socket closed
             }
-            if (socket === s) {
-                buffer.appendLocal("— Disconnected —")
-                _state.value = SerialState.CLOSED
-                closeQuietly()
+            val dropped = synchronized(lock) {
+                (id == attempt).also {
+                    if (it) {
+                        _state.value = SerialState.CLOSED
+                        closeQuietly()
+                    }
+                }
             }
+            if (dropped) buffer.appendLocal("— Disconnected —")
         }
+        synchronized(lock) { if (id == attempt) readJob = job else job.cancel() }
     }
 
     @SuppressLint("MissingPermission") // only reached after the UI obtained BLUETOOTH_CONNECT
-    private fun openSocket(create: () -> BluetoothSocket): BluetoothSocket? {
+    private fun openSocket(id: Int, create: () -> BluetoothSocket): BluetoothSocket? {
+        if (synchronized(lock) { id != attempt }) return null
         val s = runCatching(create).getOrNull() ?: return null
+        val current = synchronized(lock) { (id == attempt).also { if (it) socket = s } }
+        if (!current) {
+            runCatching { s.close() }
+            return null
+        }
         return try {
             s.connect()
             s
         } catch (_: Exception) {
             runCatching { s.close() }
+            synchronized(lock) { if (socket === s) socket = null }
             null
         }
     }
 
-    private fun fail(message: String) {
-        buffer.appendLocal("— $message —")
-        _state.value = SerialState.FAILED
+    /** Reports a failed attempt, unless the user has since disconnected or picked another device. */
+    private fun fail(id: Int, message: String) {
+        val current = synchronized(lock) {
+            (id == attempt).also { if (it) _state.value = SerialState.FAILED }
+        }
+        if (current) buffer.appendLocal("— $message —")
     }
 
     fun send(bytes: ByteArray): Boolean {
-        val s = socket ?: return false
+        val s = synchronized(lock) { socket.takeIf { _state.value == SerialState.CONNECTED } } ?: return false
         scope.launch {
             try {
                 s.outputStream.write(bytes)
@@ -124,7 +153,8 @@ class ClassicSerialRepository {
         return true
     }
 
-    fun disconnect() {
+    fun disconnect() = synchronized(lock) {
+        attempt++
         readJob?.cancel()
         readJob = null
         closeQuietly()

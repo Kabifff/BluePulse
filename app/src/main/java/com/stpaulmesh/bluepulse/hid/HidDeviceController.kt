@@ -47,8 +47,10 @@ class HidDeviceController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val sendLock = Mutex()
     private val executor = Executors.newSingleThreadExecutor()
-    private var hid: BluetoothHidDevice? = null
-    private var host: BluetoothDevice? = null
+    @Volatile private var hid: BluetoothHidDevice? = null
+    @Volatile private var host: BluetoothDevice? = null
+    /** Between [start] and [stop]. Android hands over the service some time after start asks for it. */
+    @Volatile private var wanted = false
 
     private val _status = MutableStateFlow(HidStatus())
     val status: StateFlow<HidStatus> = _status
@@ -61,9 +63,14 @@ class HidDeviceController(private val context: Context) {
         }
         if (hid != null) return
         val adapter = ScanManager.bluetoothAdapter ?: return
+        wanted = true
         val ok = runCatching {
             adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
                 override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+                    if (!wanted) { // stopped while waiting
+                        runCatching { adapter.closeProfileProxy(profile, proxy) }
+                        return
+                    }
                     hid = proxy as BluetoothHidDevice
                     register(proxy)
                 }
@@ -105,7 +112,9 @@ class HidDeviceController(private val context: Context) {
                         )
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
-                        if (host?.address == device.address) host = null
+                        // Another computer giving up mustn't end the session with the one in use.
+                        if (host != null && host?.address != device.address) return
+                        host = null
                         _status.value = _status.value.copy(hostAddress = null, hostName = null, message = "Disconnected.")
                     }
                 }
@@ -143,6 +152,7 @@ class HidDeviceController(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun stop() {
+        wanted = false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val proxy = hid ?: return
         host?.let { runCatching { proxy.disconnect(it) } }

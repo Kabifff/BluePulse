@@ -19,7 +19,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import com.stpaulmesh.bluepulse.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -50,7 +52,7 @@ class GithubAppUpdater(context: Context) : AppUpdater {
     override suspend fun check() {
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
-        _state.value = withContext(Dispatchers.IO) {
+        _state.value = orGoBackTo(UpdateState.Idle) {
             runCatching { fetchLatest() }.fold(
                 onSuccess = { release ->
                     when {
@@ -102,7 +104,7 @@ class GithubAppUpdater(context: Context) : AppUpdater {
             else -> return
         }
         _state.value = UpdateState.Downloading(release, 0f)
-        _state.value = withContext(Dispatchers.IO) {
+        val result = orGoBackTo(UpdateState.Available(release)) {
             runCatching {
                 downloadTo(release, apkFile)
                 verify(release, apkFile)
@@ -112,7 +114,21 @@ class GithubAppUpdater(context: Context) : AppUpdater {
                 UpdateState.Failed(friendly(it, "Download failed"), release)
             }
         }
+        // Updates may have been turned off meanwhile (see reset).
+        if (_state.value is UpdateState.Downloading) _state.value = result else apkFile.delete()
     }
+
+    /**
+     * Runs [work] on a background thread. This updater outlives the screen that asked, so if the screen is
+     * closed halfway the state goes back to [state]; otherwise it would say "downloading" until a restart.
+     */
+    private suspend fun orGoBackTo(state: UpdateState, work: () -> UpdateState): UpdateState =
+        try {
+            withContext(Dispatchers.IO) { work() }
+        } catch (e: CancellationException) {
+            _state.value = state
+            throw e
+        }
 
     private fun downloadTo(release: ReleaseInfo, out: File) {
         val conn = open(release.apkUrl)
@@ -134,6 +150,7 @@ class GithubAppUpdater(context: Context) : AppUpdater {
                         if (done > MAX_APK_BYTES) throw IOException("The download is unexpectedly large.")
                         if (done - lastReport > 256 * 1024) {
                             lastReport = done
+                            if (_state.value !is UpdateState.Downloading) throw IOException("Updates were turned off.")
                             _state.value = UpdateState.Downloading(release, total?.let { done.toFloat() / it })
                         }
                     }
@@ -168,7 +185,7 @@ class GithubAppUpdater(context: Context) : AppUpdater {
         }
     }
 
-    override fun install() {
+    override suspend fun install() {
         val release = when (val st = _state.value) {
             is UpdateState.ReadyToInstall -> st.release
             is UpdateState.NeedsPermission -> st.release
@@ -187,14 +204,22 @@ class GithubAppUpdater(context: Context) : AppUpdater {
             _state.value = UpdateState.NeedsPermission(release)
             return
         }
+        _state.value = UpdateState.Installing(release)
+        // Copying the APK into the installer takes a while, too long for the screen's own thread.
+        withContext(Dispatchers.IO + NonCancellable) { startInstall(release, file) }
+    }
+
+    private fun startInstall(release: ReleaseInfo, file: File) {
+        val installer = app.packageManager.packageInstaller
+        var sessionId = -1
         runCatching {
-            val installer = app.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(app.packageName)
                 setSize(file.length())
                 if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
             }
             val id = installer.createSession(params)
+            sessionId = id
             installer.openSession(id).use { session ->
                 file.inputStream().use { input ->
                     session.openWrite("base.apk", 0, file.length()).use { out ->
@@ -209,8 +234,8 @@ class GithubAppUpdater(context: Context) : AppUpdater {
                 )
                 session.commit(callback.intentSender)
             }
-            _state.value = UpdateState.Installing(release)
         }.onFailure {
+            if (sessionId != -1) runCatching { installer.abandonSession(sessionId) }
             _state.value = UpdateState.Failed(friendly(it, "Couldn't start the install"), release)
         }
     }

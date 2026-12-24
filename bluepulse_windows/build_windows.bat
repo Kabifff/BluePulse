@@ -24,6 +24,7 @@ if exist build\installed rmdir /s /q build\installed
 mkdir build\installed
 copy /y bluepulse_desktop.py build\installed\ >nul
 copy /y bluepulse_ble.py build\installed\ >nul
+copy /y bluepulse_files.py build\installed\ >nul
 copy /y bluepulse_interference.py build\installed\ >nul
 echo FLAVOR = "installed"> build\installed\bluepulse_flavor.py
 pyinstaller %COMMON% --onedir --name BluePulse --workpath build\work-installed --specpath build build\installed\bluepulse_desktop.py || goto :error
@@ -33,6 +34,7 @@ if exist build\portable rmdir /s /q build\portable
 mkdir build\portable
 copy /y bluepulse_desktop.py build\portable\ >nul
 copy /y bluepulse_ble.py build\portable\ >nul
+copy /y bluepulse_files.py build\portable\ >nul
 copy /y bluepulse_interference.py build\portable\ >nul
 echo FLAVOR = "portable"> build\portable\bluepulse_flavor.py
 pyinstaller %COMMON% --onefile --name BluePulse-Portable --workpath build\work-portable --specpath build build\portable\bluepulse_desktop.py || goto :error

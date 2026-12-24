@@ -106,22 +106,25 @@ object KeyFinders {
     suspend fun ring(address: String): String {
         val kept = links[address]
         val link = kept ?: Link(address, keep = false).also { it.open() }
-        val failure: String? = run {
+        var ringing = false
+        try {
             if (withTimeoutOrNull(15_000) { link.ready.await() } != true) {
-                return@run "The key finder didn't answer. Bring the phone closer, and check it isn't connected to another app."
+                return "The key finder didn't answer. Bring the phone closer, and check it isn't connected to another app."
             }
             val c = link.characteristic(IMMEDIATE_ALERT, ALERT_LEVEL)
-                ?: return@run "This tag doesn't have the standard ring command. Use the arrow to find it."
-            if (!link.write(c, ALERT_HIGH)) return@run "The key finder didn't take the ring command. Try again."
+                ?: return "This tag doesn't have the standard ring command. Use the arrow to find it."
+            if (!link.write(c, ALERT_HIGH)) return "The key finder didn't take the ring command. Try again."
+            ringing = true
             scope.launch {
                 delay(RING_SECONDS * 1_000L)
                 link.write(c, ALERT_NONE)
                 if (kept == null) link.close(silenceFirst = false)
             }
-            null
+            return "Ringing for $RING_SECONDS seconds."
+        } finally {
+            // Also when the caller was cancelled: a connection made only to ring must not stay open.
+            if (!ringing && kept == null) link.close(silenceFirst = false)
         }
-        if (failure != null && kept == null) link.close(silenceFirst = false)
-        return failure ?: "Ringing for $RING_SECONDS seconds."
     }
 
     private fun setConnected(address: String, on: Boolean) =
@@ -131,6 +134,8 @@ object KeyFinders {
 
     private fun uuid16(v: Int): UUID = UUID.fromString("0000%04X-0000-1000-8000-00805F9B34FB".format(v))
 
+    private class PendingWrite(val target: UUID, val done: CompletableDeferred<Boolean>)
+
     @SuppressLint("MissingPermission")
     private class Link(val address: String, val keep: Boolean) : BluetoothGattCallback() {
         @Volatile private var gatt: BluetoothGatt? = null
@@ -138,27 +143,35 @@ object KeyFinders {
         @Volatile var ready = CompletableDeferred<Boolean>()
             private set
         private val opLock = Mutex()
-        @Volatile private var pending: CompletableDeferred<Boolean>? = null
+        @Volatile private var pending: PendingWrite? = null
         private var rssiJob: Job? = null
         private var lastButtonMs = 0L
 
         @Synchronized
         fun open() {
             if (closed || gatt != null) return
-            val device = runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address) }.getOrNull() ?: run {
-                ready.complete(false)
-                return
-            }
             if (ready.isCompleted) ready = CompletableDeferred()
+            val device = runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address) }.getOrNull()
             // A watched tag waits in the background until it's in range (autoConnect); a ring connects now.
-            gatt = runCatching { device.connectGatt(appContext, keep, this, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
-            if (gatt == null) ready.complete(false)
+            gatt = runCatching { device?.connectGatt(appContext, keep, this, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
+            if (gatt == null) {
+                ready.complete(false)
+                reopenLater()
+            }
+        }
+
+        /** A watched tag that's out of range, or Bluetooth being off: keeps trying while the scan runs. */
+        private fun reopenLater() {
+            if (keep && !closed) scope.launch {
+                delay(RECONNECT_AFTER_MS)
+                if (!closed && watching) open()
+            }
         }
 
         fun characteristic(service: UUID, characteristic: UUID): BluetoothGattCharacteristic? =
             gatt?.getService(service)?.getCharacteristic(characteristic)
 
-        suspend fun write(c: BluetoothGattCharacteristic, value: Byte): Boolean = op { g ->
+        suspend fun write(c: BluetoothGattCharacteristic, value: Byte): Boolean = op(c.uuid) { g ->
             val bytes = byteArrayOf(value)
             val p = c.properties
             val type = if (p and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
@@ -176,7 +189,7 @@ object KeyFinders {
             }
         }
 
-        private suspend fun enableNotify(c: BluetoothGattCharacteristic): Boolean = op { g ->
+        private suspend fun enableNotify(c: BluetoothGattCharacteristic): Boolean = op(CCCD) { g ->
             if (!g.setCharacteristicNotification(c, true)) return@op false
             val d = c.getDescriptor(CCCD) ?: return@op false
             val value = if (c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY == 0)
@@ -192,10 +205,10 @@ object KeyFinders {
         }
 
         /** Runs one GATT operation at a time and waits for Android to report it done. */
-        private suspend fun op(start: (BluetoothGatt) -> Boolean): Boolean = opLock.withLock {
+        private suspend fun op(target: UUID, start: (BluetoothGatt) -> Boolean): Boolean = opLock.withLock {
             val g = gatt ?: return false
             val done = CompletableDeferred<Boolean>()
-            pending = done
+            pending = PendingWrite(target, done)
             val started = runCatching { start(g) }.getOrDefault(false)
             val ok = started && withTimeoutOrNull(3_000) { done.await() } == true
             pending = null
@@ -227,14 +240,22 @@ object KeyFinders {
             if (ok) setConnected(address, true)
             ready.complete(ok)
             if (ok && keep && !closed) scope.launch { setUp() }
+            // Without its services the link is no use. Dropping it lets a watched tag connect afresh.
+            if (!ok) {
+                runCatching { g.disconnect() }
+                onDisconnected(g)
+            }
         }
 
-        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            pending?.complete(status == BluetoothGatt.GATT_SUCCESS)
-        }
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) =
+            finish(c.uuid, status)
 
-        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            pending?.complete(status == BluetoothGatt.GATT_SUCCESS)
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) =
+            finish(d.uuid, status)
+
+        /** An answer that comes after its operation timed out must not count for the one running now. */
+        private fun finish(target: UUID, status: Int) {
+            pending?.takeIf { it.target == target }?.done?.complete(status == BluetoothGatt.GATT_SUCCESS)
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
@@ -259,17 +280,16 @@ object KeyFinders {
 
         @Synchronized
         private fun onDisconnected(g: BluetoothGatt) {
+            runCatching { g.close() }
+            if (gatt !== g) return
+            gatt = null
             setConnected(address, false)
             rssiJob?.cancel()
-            pending?.complete(false)
+            pending?.done?.complete(false)
+            // Anyone waiting hears "no" now; anyone who asks later waits for the next connection.
             ready.complete(false)
-            runCatching { g.close() }
-            if (gatt === g) gatt = null
-            // Out of range: wait in the background for it to come back.
-            if (keep && !closed) scope.launch {
-                delay(RECONNECT_AFTER_MS)
-                if (!closed && watching) open()
-            }
+            if (keep && !closed) ready = CompletableDeferred()
+            reopenLater()
         }
 
         fun close(silenceFirst: Boolean) {

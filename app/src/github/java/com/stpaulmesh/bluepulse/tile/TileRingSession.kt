@@ -24,12 +24,13 @@ import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
 import android.os.Build
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -79,6 +80,12 @@ internal class TileRingSession(
 
     suspend fun ring(): Result = try {
         run()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // An answer cut short, or Bluetooth permission taken away halfway: say so instead of crashing.
+        Log.w("TileRingSession", "Ringing failed", e)
+        Result.Failed("The Tile's answer didn't make sense. Try again closer to it.")
     } finally {
         if (!keepOpen) disconnect()
     }
@@ -111,6 +118,7 @@ internal class TileRingSession(
         if ((available.clean[1].toInt() shr TileToa.TDI_BIT_TILE_ID) and 1 != 1) return Result.Failed("The Tile didn't say which Tile it is.")
         val idAnswer = request(toa.connectionless(TileToa.CMD_TDI, byteArrayOf(TileToa.TDI_TILE_ID.toByte())), TileToa.RSP_TDI)
             ?: return Result.Failed("The Tile didn't answer. Try again closer to it.")
+        if (idAnswer.clean.size < 2) return Result.Failed("The Tile didn't say which Tile it is.")
         val tileId = TileToa.hex(idAnswer.clean.copyOfRange(1, idAnswer.clean.size))
         val tile = keyFor(tileId)
             ?: return Result.Failed("This Tile isn't in your Tile account, so Blue Pulse has no key for it.")

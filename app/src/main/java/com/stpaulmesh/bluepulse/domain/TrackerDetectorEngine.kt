@@ -51,7 +51,8 @@ class TrackerDetectorEngine(
     private val gapResetMs: Long = 5 * 60_000L,
     private val minDetections: Int = 20,
     private val minPlaces: Int = 3,
-    private val placeSeparationM: Double = 400.0
+    private val placeSeparationM: Double = 400.0,
+    private val maxTracked: Int = 2_000
 ) {
     private class Sighting(var firstSeenMs: Long, var lastSeenMs: Long, var count: Int) {
         val places = mutableListOf<GeoPoint>()
@@ -95,6 +96,7 @@ class TrackerDetectorEngine(
             Sighting(nowMs, nowMs, 1).also { new ->
                 s?.let { new.places.addAll(it.places) } // places survive gaps: that's the point of that rule
                 seenTrackers[address] = new
+                if (seenTrackers.size > maxTracked) forgetOldest()
             }
         } else {
             s.lastSeenMs = nowMs
@@ -111,6 +113,17 @@ class TrackerDetectorEngine(
             address, type, sighting.firstSeenMs, sighting.lastSeenMs, sighting.count,
             followingByTime || followingByPlace, sighting.places.size
         )
+    }
+
+    /**
+     * Trackers change address, so the list would grow for as long as the app runs. Drops the least useful
+     * tenth: those seen in the fewest places first, then those seen longest ago.
+     */
+    private fun forgetOldest() {
+        seenTrackers.entries
+            .sortedWith(compareBy({ it.value.places.size.coerceAtLeast(1) }, { it.value.lastSeenMs }))
+            .take((maxTracked / 10).coerceAtLeast(1))
+            .forEach { seenTrackers.remove(it.key) }
     }
 
     @Synchronized

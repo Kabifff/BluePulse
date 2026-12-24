@@ -11,6 +11,7 @@ package com.stpaulmesh.bluepulse.export
 
 import android.content.Context
 import android.os.Environment
+import android.util.Log
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import java.io.File
 import java.io.FileWriter
@@ -57,11 +58,21 @@ class ScanDataCsvExporter(private val context: Context) {
             }
             file
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("ScanDataCsvExporter", "Couldn't write the scan log", e)
             null
         }
     }
 
-    private fun csvField(value: String): String =
-        if (value.any { it == ',' || it == '"' || it == '\n' }) "\"" + value.replace("\"", "\"\"") + "\"" else value
+    internal companion object {
+        /**
+         * Quotes a field where CSV needs it. Device names come from anyone in radio range, and a spreadsheet
+         * runs text that starts with = + - or @ as a formula, so such text gets a leading apostrophe.
+         * Numbers, like a signal strength of -70, stay as they are.
+         */
+        fun csvField(value: String): String {
+            val formula = value.firstOrNull()?.let { it in "=+-@\t\r" } == true && value.toDoubleOrNull() == null
+            val safe = if (formula) "'$value" else value
+            return if (safe.any { it in ",\"\n\r" }) "\"" + safe.replace("\"", "\"\"") + "\"" else safe
+        }
+    }
 }

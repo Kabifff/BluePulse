@@ -14,7 +14,8 @@ GNU General Public License for more details.
 """
 import asyncio
 import csv
-import json
+import logging
+import logging.handlers
 import math
 import os
 import queue
@@ -28,12 +29,13 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 import customtkinter as ctk
-from tkinter import filedialog, messagebox
+from tkinter import TclError, filedialog, messagebox
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 
 import bluepulse_ble as ble
+import bluepulse_files as files
 import bluepulse_interference as bi
 import bluepulse_trackers as bt
 
@@ -53,6 +55,8 @@ except ImportError:  # Running from source
 ACTIVE_WINDOW_S = 15      # devices heard in the last 15 s count toward the spectrum report
 FORGET_AFTER_S = 60       # devices silent for 60 s drop off the table
 FAVORITE_ABSENT_S = 120   # a favorite counts as "back" after being gone this long
+MAX_SESSION_SEEN = 50_000  # addresses remembered for the "new device" alert
+MAX_LOG_LINES = 2_000     # lines kept in the GATT log
 HISTORY_S = 120           # RSSI history kept per device
 MEASURED_POWER = -59      # expected RSSI at 1 m, used for distance estimates
 
@@ -99,6 +103,16 @@ def resource_path(name: str) -> str:
 
 DATA_DIR = get_app_data_dir()
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+
+# The packaged app has no console, so problems would otherwise leave no trace at all.
+log = logging.getLogger("bluepulse")
+
+
+def start_log():
+    handler = logging.handlers.RotatingFileHandler(os.path.join(DATA_DIR, "bluepulse.log"), maxBytes=200_000,
+                                                   backupCount=1, encoding="utf-8", delay=True)
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(handler)
 
 
 def default_export_dir() -> str:
@@ -206,7 +220,7 @@ def beep(kind: str = "info"):
         return
     try:
         winsound.MessageBeep(winsound.MB_ICONASTERISK if kind == "info" else winsound.MB_OK)
-    except Exception:
+    except RuntimeError:  # no sound device
         pass
 
 
@@ -223,10 +237,10 @@ class BluePulseDesktopApp(ctk.CTk):
         if os.path.exists(icon):
             try:
                 self.iconbitmap(icon)
-            except Exception:
+            except TclError:  # .ico only works on Windows
                 pass
 
-        self.config_data = self._load_config()
+        self.config_data = files.load_config(CONFIG_FILE)
         ctk.set_appearance_mode(self.config_data.get("theme", "Dark"))
         ctk.set_default_color_theme("blue")
 
@@ -238,6 +252,9 @@ class BluePulseDesktopApp(ctk.CTk):
         self.whitelist: set = set(self.config_data.get("whitelist", []))
         self.favorites: Dict[str, dict] = dict(self.config_data.get("favorites", {}))
         self.session_seen: set = set()
+        # The scan thread reads these; Tk variables may only be touched on the main thread.
+        self._alert_fav_on = bool(self.config_data["alert_favorites"])
+        self._alert_new_on = bool(self.config_data["alert_new"])
         self.is_scanning = False
         self.scan_thread: Optional[threading.Thread] = None
         self.selected_address: Optional[str] = None
@@ -284,24 +301,16 @@ class BluePulseDesktopApp(ctk.CTk):
         self.after(700, self._beep_tick)
 
     # ---------------------------------------------------------------- config
-    def _load_config(self) -> dict:
-        if os.path.exists(CONFIG_FILE):
-            try:
-                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                    return json.load(f)
-            except Exception:
-                pass
-        return {"theme": "Dark", "oled": False, "whitelist": [], "favorites": {},
-                "alert_favorites": True, "alert_new": False}
-
     def _save_config(self):
-        self.config_data["whitelist"] = sorted(list(self.whitelist))
-        self.config_data["favorites"] = self.favorites
+        with self._lock:  # the scan thread updates favorites' "last seen"
+            favorites = {addr: dict(fav) for addr, fav in self.favorites.items()}
+        self.config_data["whitelist"] = sorted(self.whitelist)
+        self.config_data["favorites"] = favorites
         try:
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(self.config_data, f, indent=2)
+            files.save_config(CONFIG_FILE, self.config_data)
         except OSError:
-            pass
+            log.exception("Couldn't save the settings")
+            self._flash("Couldn't save your settings: the data folder can't be written to.")
 
     def display_name(self, dev: SignalPoint) -> str:
         nick = (self.favorites.get(dev.address) or {}).get("nickname")
@@ -516,8 +525,8 @@ class BluePulseDesktopApp(ctk.CTk):
             self.inspector_tabs.configure(fg_color=("gray86", "gray17"))
 
     def _save_alerts(self):
-        self.config_data["alert_favorites"] = bool(self.alert_fav.get())
-        self.config_data["alert_new"] = bool(self.alert_new.get())
+        self.config_data["alert_favorites"] = self._alert_fav_on = bool(self.alert_fav.get())
+        self.config_data["alert_new"] = self._alert_new_on = bool(self.alert_new.get())
         self._save_config()
 
     def _on_min_rssi(self, value):
@@ -535,13 +544,19 @@ class BluePulseDesktopApp(ctk.CTk):
                 fn, args = self._ui_queue.get_nowait()
                 try:
                     fn(*args)
-                except Exception:
-                    pass
+                except Exception:  # one update that fails mustn't stop the rest
+                    log.exception("Screen update %s failed", getattr(fn, "__name__", fn))
         except queue.Empty:
             pass
         self.after(100, self._poll_queue)
 
+    def report_callback_exception(self, exc, val, tb):
+        """Tk calls this for an error in a button, timer or key handler."""
+        log.error("Error in the window", exc_info=(exc, val, tb))
+
     def _tick(self):
+        # Booked first: if one refresh fails, the next still runs.
+        self.after(1000, self._tick)
         # Seconds right after the scan starts would look like a drop in reception, so they're left out.
         self.reception.tick(time.time(), self.is_scanning and time.time() - self._scan_started > 5)
         if self._wifi_wanted():
@@ -559,7 +574,6 @@ class BluePulseDesktopApp(ctk.CTk):
                     self.adv_times.pop(addr, None)
             self._update_dashboard()
         self._update_finder()
-        self.after(1000, self._tick)
 
     def _flash(self, text: str):
         self.lbl_alert.configure(text=text)
@@ -646,13 +660,16 @@ class BluePulseDesktopApp(ctk.CTk):
         fav = self.favorites.get(addr)
         if fav is not None:
             absent = now - (prev.last_seen_ts if prev else fav.get("last_seen", 0))
-            fav["last_seen"] = now
-            if absent > FAVORITE_ABSENT_S and self.alert_fav.get():
+            with self._lock:
+                fav["last_seen"] = now
+            if absent > FAVORITE_ABSENT_S and self._alert_fav_on:
                 label = fav.get("nickname") or name
                 self._post(lambda: (beep(), self._flash(f"★ {label} is in range")))
         if addr not in self.session_seen:
+            if len(self.session_seen) >= MAX_SESSION_SEEN:  # phones change address every few minutes
+                self.session_seen.clear()
             self.session_seen.add(addr)
-            if self.alert_new.get() and prev is None and now - self._last_new_alert > 5:
+            if self._alert_new_on and prev is None and now - self._last_new_alert > 5:
                 self._last_new_alert = now
                 self._post(lambda: (beep("new"), self._flash(f"New device: {name} ({addr})")))
 
@@ -1011,7 +1028,7 @@ class BluePulseDesktopApp(ctk.CTk):
         for lbl in self._if_card_labels:
             try:
                 lbl.configure(wraplength=width - 60)
-            except Exception:  # card already rebuilt
+            except TclError:  # card already rebuilt
                 pass
 
     def _wifi_wanted(self) -> bool:
@@ -1365,6 +1382,9 @@ class BluePulseDesktopApp(ctk.CTk):
     # ---------------------------------------------------------------- GATT (persistent session)
     def _log(self, text: str):
         self.log_textbox.insert("end", f"{datetime.now().strftime('%H:%M:%S')}  {text}\n")
+        extra = int(self.log_textbox.index("end-1c").split(".")[0]) - 1 - MAX_LOG_LINES
+        if extra > 0:  # a device that notifies all day would fill the memory
+            self.log_textbox.delete("1.0", f"{extra + 1}.0")
         self.log_textbox.see("end")
 
     def _run_gatt(self, coro):
@@ -1383,9 +1403,10 @@ class BluePulseDesktopApp(ctk.CTk):
         self._run_gatt(self._gatt_connect(target, addr))
 
     async def _gatt_connect(self, target, address: str):
+        client = None
         try:
             client = BleakClient(target, timeout=15.0,
-                                 disconnected_callback=lambda c: self._post(self._on_gatt_lost, address))
+                                 disconnected_callback=lambda c: self._post(self._on_gatt_lost, c, address))
             await client.connect()
             self.client = client
             self.gatt_address = address
@@ -1408,8 +1429,10 @@ class BluePulseDesktopApp(ctk.CTk):
                     raw = bytes(await client.read_gatt_char(ch))
                     self.gatt_values[ch.uuid + f"#{ch.handle}"] = raw
                     summary.append((label, ble.decode_known(ch.uuid, raw) or raw.hex().upper()))
-                except Exception:
-                    pass
+                except Exception as e:  # e.g. it needs pairing first; the other values still count
+                    log.info("Couldn't read %s: %s", label, e)
+                    if not client.is_connected:
+                        raise
             uart = None
             uuids = {c.uuid.lower() for c in chars.values()}
             for prof in ble.UART_PROFILES:
@@ -1425,7 +1448,13 @@ class BluePulseDesktopApp(ctk.CTk):
                 self.notifying.add(tx.handle)
         except Exception as e:
             msg = str(e) or e.__class__.__name__
+            log.warning("GATT connection failed: %s", msg)
             self.client = None
+            if client is not None:  # it may have connected before failing; don't leave the link open
+                try:
+                    await client.disconnect()
+                except Exception as close_error:
+                    log.info("Closing the failed connection: %s", close_error)
             self._post(self._set_gatt_text,
                        f"GATT Connection Failed:\n{msg}\n\n"
                        "Tips: the device must be connectable and in range; some devices "
@@ -1484,9 +1513,10 @@ class BluePulseDesktopApp(ctk.CTk):
         if not connected:
             self.uart_row.pack_forget()
 
-    def _on_gatt_lost(self, address: str):
-        if self.client is not None:
-            self._log(f"Link to {address} closed")
+    def _on_gatt_lost(self, client, address: str):
+        if client is not self.client:
+            return  # closed on purpose, or a newer connection has taken over
+        self._log(f"Link to {address} closed")
         self.client = None
         self._gatt_buttons(False)
 
@@ -1494,9 +1524,15 @@ class BluePulseDesktopApp(ctk.CTk):
         client = self.client
         self.client = None
         if client is not None:
-            self._run_gatt(client.disconnect())
+            self._run_gatt(self._gatt_disconnect(client))
         self._gatt_buttons(False)
         self._log("Disconnected")
+
+    async def _gatt_disconnect(self, client):
+        try:
+            await client.disconnect()
+        except Exception as e:
+            log.warning("Disconnecting failed: %s", e)
 
     def _selected_char(self):
         return self.gatt_chars.get(self.char_menu.get())
@@ -1618,7 +1654,7 @@ class BluePulseDesktopApp(ctk.CTk):
                                  "Tracker", "Favorite", "Whitelisted", "Times_Seen", "First_Seen", "Last_Seen"])
                 for d in devices:
                     fav = self.favorites.get(d.address)
-                    writer.writerow([
+                    writer.writerow([files.csv_text(v) for v in (
                         d.address, d.name, (fav or {}).get("nickname") or "", d.company or "", d.rssi,
                         d.estimated_distance_m, d.tx_power if d.tx_power is not None else "",
                         d.interval_ms or "",
@@ -1627,7 +1663,7 @@ class BluePulseDesktopApp(ctk.CTk):
                         (d.beacon[0] + " " + "; ".join(f"{k}={v}" for k, v in d.beacon[1])) if d.beacon else "",
                         d.tracker, fav is not None, d.is_whitelisted, d.seen_count,
                         datetime.fromtimestamp(d.first_seen_ts).strftime("%H:%M:%S"), d.last_seen
-                    ])
+                    )])
         except OSError as e:
             messagebox.showerror("Export Failed", f"Couldn't save the file:\n{e}")
             return
@@ -1666,8 +1702,8 @@ class BluePulseDesktopApp(ctk.CTk):
         if self.client is not None:
             try:
                 self._run_gatt(self.client.disconnect()).result(timeout=3)
-            except Exception:
-                pass
+            except Exception as e:  # closing anyway
+                log.info("Disconnecting on exit: %r", e)
         self._save_config()
         self.destroy()
 
@@ -1747,6 +1783,7 @@ def main():
         with open(os.path.join(DATA_DIR, "selftest.log"), "w", encoding="utf-8") as f:
             f.write(result + "\n")
         return
+    start_log()
     app = BluePulseDesktopApp()
     app.mainloop()
 

@@ -23,13 +23,20 @@ object NfcTagReader {
         return if (adapter.isEnabled) NfcStatus.ON else NfcStatus.OFF
     }
 
-    /** The first link stored on the tag, or null if it holds none. Runs on a background thread. */
+    /**
+     * The first web link stored on the tag, or null if it holds none. Runs on a background thread.
+     * Anyone can write a tag, so other kinds of link (a phone number, an app's own scheme) don't count.
+     */
     fun readLink(tag: Tag): String? {
         val ndef = Ndef.get(tag) ?: return null
         val message = ndef.cachedNdefMessage ?: runCatching {
             ndef.connect()
             ndef.ndefMessage
         }.getOrNull().also { runCatching { ndef.close() } }
-        return message?.records?.firstNotNullOfOrNull { r -> runCatching { r.toUri()?.toString() }.getOrNull() }
+        return message?.records?.firstNotNullOfOrNull { r ->
+            runCatching { r.toUri() }.getOrNull()
+                ?.takeIf { it.scheme.equals("https", ignoreCase = true) || it.scheme.equals("http", ignoreCase = true) }
+                ?.toString()
+        }
     }
 }
