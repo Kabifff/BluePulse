@@ -48,6 +48,7 @@ data class PairedDeviceInfo(
 class PairedDeviceManager(private val context: Context) {
 
     private val proxies = HashMap<Int, BluetoothProfile>()
+    private var isOpen = false
     private val _devices = MutableStateFlow<List<PairedDeviceInfo>>(emptyList())
     val devices: StateFlow<List<PairedDeviceInfo>> = _devices
 
@@ -63,12 +64,17 @@ class PairedDeviceManager(private val context: Context) {
     /** Opens the profile proxies (asynchronous), then refreshes as each one arrives. */
     fun open() {
         val a = adapter ?: return
-        profileIds.filterNot { it in proxies }.forEach { id ->
+        val missing = synchronized(proxies) {
+            isOpen = true
+            profileIds.filterNot { it in proxies }
+        }
+        missing.forEach { id ->
             runCatching {
                 a.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
                     override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-                        synchronized(proxies) { proxies[profile] = proxy }
-                        refresh()
+                        // Android may answer after close(); keeping that proxy would leak it.
+                        val keep = synchronized(proxies) { isOpen.also { if (it) proxies[profile] = proxy } }
+                        if (keep) refresh() else runCatching { a.closeProfileProxy(profile, proxy) }
                     }
 
                     override fun onServiceDisconnected(profile: Int) {
@@ -83,6 +89,7 @@ class PairedDeviceManager(private val context: Context) {
     fun close() {
         val a = adapter
         synchronized(proxies) {
+            isOpen = false
             proxies.forEach { (id, p) -> runCatching { a?.closeProfileProxy(id, p) } }
             proxies.clear()
         }

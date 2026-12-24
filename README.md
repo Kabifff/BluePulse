@@ -263,6 +263,7 @@ app/                         Android app (Kotlin + Jetpack Compose)
 bluepulse_windows/           Windows app (Python + CustomTkinter + Bleak)
   bluepulse_desktop.py       app
   bluepulse_ble.py           names, beacons and value decoding
+  bluepulse_files.py         settings file and CSV safety
   bluepulse_interference.py  interference sources (same rules as the Android app) and netsh parsing
   bluepulse_trackers.py      tracker kinds and AirTag battery (same rules as the Android app)
   tests/                     tests for the interference and tracker rules

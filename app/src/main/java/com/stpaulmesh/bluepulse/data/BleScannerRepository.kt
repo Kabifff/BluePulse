@@ -15,8 +15,10 @@ import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 
 class BleScannerRepository(
@@ -56,7 +58,7 @@ class BleScannerRepository(
         awaitClose {
             runCatching { activeScanner.stopScan(callback) }
         }
-    }
+    }.buffer(BUFFERED_RESULTS, BufferOverflow.DROP_OLDEST)
 
     private fun scanErrorText(code: Int): String = when (code) {
         ScanCallback.SCAN_FAILED_ALREADY_STARTED -> "A scan is already running."
@@ -65,5 +67,13 @@ class BleScannerRepository(
         ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED -> "This phone does not support that scan mode."
         ScanCallback.SCAN_FAILED_INTERNAL_ERROR -> "The Bluetooth stack reported an internal error."
         else -> "Scan failed with code $code"
+    }
+
+    private companion object {
+        /**
+         * Room for a few seconds in a crowded place. The default (64) overflows while the app is busy,
+         * and packets lost here look like radio interference to the reception meter.
+         */
+        const val BUFFERED_RESULTS = 2_048
     }
 }

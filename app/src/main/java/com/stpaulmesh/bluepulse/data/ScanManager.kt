@@ -37,6 +37,7 @@ import com.stpaulmesh.bluepulse.domain.TrackerDetectorEngine
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.domain.estimateAdvertisingIntervalMs
 import com.stpaulmesh.bluepulse.service.AlertNotifier
+import com.stpaulmesh.bluepulse.service.BleBackgroundService
 import com.stpaulmesh.bluepulse.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +66,8 @@ object ScanManager {
     private const val WIDGET_MIN_INTERVAL_MS = 15_000L
     private const val FAVORITE_ABSENT_MS = 2 * 60_000L
     private const val LEFT_BEHIND_MS = 2 * 60_000L
+    private const val TRACKER_HISTORY_EVERY_MS = 30_000L
+    private const val MAX_SESSION_SEEN = 20_000
 
     private lateinit var appContext: Context
     private lateinit var settings: SettingsStore
@@ -79,10 +82,12 @@ object ScanManager {
     private val trackerEngine = TrackerDetectorEngine()
     private val decoder = AdvertisingPacketDecoder()
     private val followerAlerts = ConcurrentHashMap<String, TrackerAlert>()
-    private val notifiedFollowers = mutableSetOf<String>()
+    private val notifiedFollowers = ConcurrentHashMap.newKeySet<String>()
     private val trackerHistoryLastWrite = HashMap<String, Long>()
     private val favoriteLastWrite = HashMap<String, Long>()
-    private val sessionSeen = HashSet<String>()
+    /** Phones and tags change address every few minutes, so a scan left running meets new ones forever. */
+    private val sessionSeen = LinkedHashSet<String>()
+    private var sessionSeenTotal = 0
     /** Favorites heard during this scan session, and when — for the "left behind" alert. */
     private val favoritePresence = ConcurrentHashMap<String, Long>()
     private val leftBehindNotified = ConcurrentHashMap.newKeySet<String>()
@@ -125,10 +130,11 @@ object ScanManager {
         _state.update { it.copy(isScanning = true, error = null) }
         KeyFinders.startWatching()
         scanJob = scope.launch {
+            val job = coroutineContext[Job]
             BleScannerRepository(bluetoothAdapter).startScan()
                 .catch { e -> _state.update { it.copy(error = e.message ?: "Scan stopped unexpectedly.") } }
                 .collect { onResult(it) }
-            _state.update { it.copy(isScanning = false) }
+            scanEnded(job)
         }
         tickerJob = scope.launch {
             while (isActive) {
@@ -136,6 +142,17 @@ object ScanManager {
                 delay(1_000)
             }
         }
+    }
+
+    /**
+     * The scan ended by itself, for example because Bluetooth was turned off. Stops everything that goes
+     * with it, the service and its "scanning" notification included. The error stays on screen.
+     */
+    @Synchronized
+    private fun scanEnded(job: Job?) {
+        if (scanJob !== job) return // already stopped, or started again
+        stop()
+        appContext.stopService(Intent(appContext, BleBackgroundService::class.java))
     }
 
     @Synchronized
@@ -266,6 +283,7 @@ object ScanManager {
         // Trackers
         val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty(), parsed?.serviceData.orEmpty())
         var flagged = false
+        var firstFlag = false
         val previous = records[address]
         val fav = settings.favorite(address)
         val battery = if (trackerType == TrackerType.AIR_TAG) FindMyBattery.decode(bytes) else null
@@ -277,10 +295,14 @@ object ScanManager {
             flagged = alert?.isFollowingUser == true
             if (alert != null && flagged) {
                 followerAlerts[address] = alert
-                if (notifiedFollowers.add(address)) AlertNotifier.trackerFollowing(appContext, alert, name)
+                firstFlag = notifiedFollowers.add(address)
+                if (firstFlag) AlertNotifier.trackerFollowing(appContext, alert, name)
             }
             val last = trackerHistoryLastWrite[address] ?: 0L
-            if (now - last > 30_000 || flagged) {
+            if (now - last > TRACKER_HISTORY_EVERY_MS || firstFlag) {
+                if (trackerHistoryLastWrite.size > 500) {
+                    trackerHistoryLastWrite.values.removeIf { now - it > TRACKER_HISTORY_EVERY_MS }
+                }
                 trackerHistoryLastWrite[address] = now
                 trackerHistory.record(address, trackerType, now, where, flagged)
             }
@@ -300,8 +322,12 @@ object ScanManager {
                 settings.markFavoriteSeen(address, now, where?.lat, where?.lon)
             }
         }
-        if (sessionSeen.add(address) && settings.alertNewDevices.value && previous == null) {
-            AlertNotifier.newDevice(appContext, name ?: address, sessionSeen.size)
+        if (sessionSeen.add(address)) {
+            sessionSeenTotal++
+            if (sessionSeen.size > MAX_SESSION_SEEN) sessionSeen.remove(sessionSeen.first())
+            if (settings.alertNewDevices.value && previous == null) {
+                AlertNotifier.newDevice(appContext, name ?: address, sessionSeenTotal)
+            }
         }
 
         records[address] = DeviceRecord(

@@ -47,7 +47,7 @@ interface AppUpdater {
     suspend fun check()
     suspend fun download()
     /** Hands the verified APK to Android's installer; the user confirms the install there. */
-    fun install()
+    suspend fun install()
     /** Deletes a downloaded APK and goes back to idle. */
     fun reset()
 }

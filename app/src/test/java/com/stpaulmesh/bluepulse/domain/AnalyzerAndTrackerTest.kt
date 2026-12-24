@@ -89,4 +89,14 @@ class AnalyzerAndTrackerTest {
         val engine = TrackerDetectorEngine()
         assertNull(engine.recordSighting("x", TrackerType.STANDARD_BLE, 0))
     }
+
+    @Test
+    fun trackerListStaysBoundedAndKeepsWhatWasSeenInSeveralPlaces() {
+        val engine = TrackerDetectorEngine(maxTracked = 100)
+        engine.recordSighting("follower", TrackerType.TILE, 0, GeoPoint(44.90, -93.10))
+        engine.recordSighting("follower", TrackerType.TILE, 1, GeoPoint(44.95, -93.10))
+        for (i in 1..5_000) engine.recordSighting("passer-by $i", TrackerType.AIR_TAG, 1L + i)
+        val alert = engine.recordSighting("follower", TrackerType.TILE, 6_000, GeoPoint(45.00, -93.10))
+        assertTrue(alert!!.isFollowingUser)
+    }
 }

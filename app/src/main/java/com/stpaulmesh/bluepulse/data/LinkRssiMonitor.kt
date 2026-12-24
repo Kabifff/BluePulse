@@ -41,7 +41,7 @@ class LinkRssiMonitor(private val context: Context) {
     private var gatt: BluetoothGatt? = null
     private var pollJob: Job? = null
     private var retryJob: Job? = null
-    private var target: String? = null
+    @Volatile private var target: String? = null
 
     /** Whether Android reports [address] as connected over LE right now, by any app. */
     @SuppressLint("MissingPermission")
@@ -64,17 +64,14 @@ class LinkRssiMonitor(private val context: Context) {
     private fun connect(address: String) {
         val device = runCatching { ScanManager.bluetoothAdapter?.getRemoteDevice(address) }.getOrNull()
         if (device == null) {
-            _state.value = LinkState.UNAVAILABLE
+            retryLater(address)
             return
         }
         _state.value = LinkState.CONNECTING
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                 when (newState) {
-                    BluetoothProfile.STATE_CONNECTED -> {
-                        _state.value = LinkState.CONNECTED
-                        startPolling(g)
-                    }
+                    BluetoothProfile.STATE_CONNECTED -> startPolling(address, g)
                     BluetoothProfile.STATE_DISCONNECTED -> onLost(address, g)
                 }
             }
@@ -84,11 +81,14 @@ class LinkRssiMonitor(private val context: Context) {
             }
         }
         gatt = runCatching { device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
-        if (gatt == null) _state.value = LinkState.UNAVAILABLE
+        if (gatt == null) retryLater(address)
     }
 
     @SuppressLint("MissingPermission")
-    private fun startPolling(g: BluetoothGatt) {
+    @Synchronized
+    private fun startPolling(address: String, g: BluetoothGatt) {
+        if (target != address || gatt !== g) return // stopped, or on to another device, in the meantime
+        _state.value = LinkState.CONNECTED
         pollJob?.cancel()
         pollJob = scope.launch {
             while (isActive) {
@@ -101,17 +101,26 @@ class LinkRssiMonitor(private val context: Context) {
     @SuppressLint("MissingPermission")
     @Synchronized
     private fun onLost(address: String, g: BluetoothGatt) {
-        pollJob?.cancel()
         runCatching { g.close() }
-        if (gatt === g) gatt = null
-        if (target != address) return
-        // Out of range or refused: try again shortly while the finder is still open.
+        if (gatt !== g) return // an earlier connection, already replaced
+        gatt = null
+        pollJob?.cancel()
+        if (target == address) retryLater(address)
+    }
+
+    /** Out of range, refused, or Bluetooth is off: tries again shortly while the finder is still open. */
+    private fun retryLater(address: String) {
         _state.value = LinkState.UNAVAILABLE
         retryJob?.cancel()
         retryJob = scope.launch {
             delay(RETRY_MS)
-            if (target == address) connect(address)
+            retry(address)
         }
+    }
+
+    @Synchronized
+    private fun retry(address: String) {
+        if (target == address && gatt == null) connect(address)
     }
 
     @SuppressLint("MissingPermission")

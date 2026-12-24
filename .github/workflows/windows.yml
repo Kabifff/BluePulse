@@ -38,6 +38,7 @@ jobs:
             New-Item -ItemType Directory -Force "build\$flavor" | Out-Null
             Copy-Item bluepulse_desktop.py "build\$flavor\"
             Copy-Item bluepulse_ble.py "build\$flavor\"
+            Copy-Item bluepulse_files.py "build\$flavor\"
             Copy-Item bluepulse_interference.py "build\$flavor\"
             Set-Content "build\$flavor\bluepulse_flavor.py" "FLAVOR = `"$flavor`""
           }

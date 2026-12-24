@@ -27,6 +27,7 @@ import com.stpaulmesh.bluepulse.domain.AssignedNumbers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -36,10 +37,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 enum class GattConnectionState(val label: String) {
     DISCONNECTED("Disconnected"),
@@ -86,7 +87,10 @@ class GattInspectorRepository(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val opLock = Mutex()
-    @Volatile private var pending: CompletableDeferred<Int>? = null
+    @Volatile private var pending: PendingOp? = null
+
+    /** What the running operation is waiting for, and where its result goes. */
+    private class PendingOp(val key: String, val done: CompletableDeferred<Int>)
 
     private val _gattServices = MutableStateFlow<List<BluetoothGattService>>(emptyList())
     val gattServices: StateFlow<List<BluetoothGattService>> = _gattServices
@@ -122,18 +126,22 @@ class GattInspectorRepository(private val context: Context) {
     val uartLines: SharedFlow<String> = uartBuffer.lines
     @Volatile private var uartActive = false
 
-    private var bluetoothGatt: BluetoothGatt? = null
-    private var userDisconnected = false
-    private var autoReconnect = false
-    var connectedAddress: String? = null
+    /** Characteristics the user subscribed to. A device forgets these when the link drops. */
+    private val subscriptions = ConcurrentHashMap.newKeySet<String>()
+
+    private val gattLock = Any()
+    @Volatile private var bluetoothGatt: BluetoothGatt? = null
+    @Volatile private var autoReconnect = false
+    private var setUpJob: Job? = null
+    @Volatile var connectedAddress: String? = null
         private set
 
-    private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    /** Log lines come from several threads at once; unlike SimpleDateFormat, this is safe to share. */
+    private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 
     @SuppressLint("MissingPermission")
     fun connectAndDiscover(address: String, bluetoothAdapter: BluetoothAdapter, autoReconnect: Boolean) {
         disconnect()
-        userDisconnected = false
         this.autoReconnect = autoReconnect
         connectedAddress = address
         _gattServices.value = emptyList()
@@ -155,19 +163,30 @@ class GattInspectorRepository(private val context: Context) {
             return
         }
         // autoConnect=true lets Android re-establish the link by itself if it drops.
-        bluetoothGatt = device.connectGatt(context, autoReconnect, callback, BluetoothDevice.TRANSPORT_LE)
+        val gatt = synchronized(gattLock) {
+            runCatching { device.connectGatt(context, autoReconnect, callback, BluetoothDevice.TRANSPORT_LE) }.getOrNull()
+                .also { bluetoothGatt = it }
+        }
+        if (gatt == null) {
+            _connectionState.value = GattConnectionState.FAILED
+            _message.value = "Android couldn't start the connection. Check that Bluetooth is on."
+        }
     }
+
+    /** False for a late callback from a connection the user has closed or replaced. */
+    private fun isCurrent(gatt: BluetoothGatt): Boolean = synchronized(gattLock) { gatt === bluetoothGatt }
 
     @SuppressLint("MissingPermission")
     fun disconnect() {
-        userDisconnected = true
         uartActive = false
-        pending?.complete(-3)
-        bluetoothGatt?.let {
+        subscriptions.clear()
+        setUpJob?.cancel()
+        val old = synchronized(gattLock) { bluetoothGatt.also { bluetoothGatt = null } }
+        pending?.done?.complete(-3)
+        old?.let {
             runCatching { it.disconnect() }
             runCatching { it.close() }
         }
-        bluetoothGatt = null
         connectedAddress = null
         _connectionState.value = GattConnectionState.DISCONNECTED
     }
@@ -175,10 +194,10 @@ class GattInspectorRepository(private val context: Context) {
     // ---------------------------------------------------------------- queued operations
 
     /** Runs one GATT operation and waits for its callback. Returns the GATT status, or negative on failure. */
-    private suspend fun op(start: (BluetoothGatt) -> Boolean): Int = opLock.withLock {
+    private suspend fun op(key: String, start: (BluetoothGatt) -> Boolean): Int = opLock.withLock {
         val gatt = bluetoothGatt ?: return -1
         val d = CompletableDeferred<Int>()
-        pending = d
+        pending = PendingOp(key, d)
         val ok = runCatching { start(gatt) }.getOrDefault(false)
         if (!ok) {
             pending = null
@@ -189,13 +208,18 @@ class GattInspectorRepository(private val context: Context) {
         status
     }
 
-    private fun complete(status: Int) {
-        pending?.complete(status)
+    /** Hands a callback's result to the operation it belongs to. One that already timed out is ignored. */
+    private fun complete(key: String, status: Int) {
+        pending?.takeIf { it.key == key }?.done?.complete(status)
     }
+
+    private fun readKey(c: BluetoothGattCharacteristic) = "read ${keyOf(c)}"
+    private fun writeKey(c: BluetoothGattCharacteristic) = "write ${keyOf(c)}"
+    private fun notifyKey(c: BluetoothGattCharacteristic) = "notify ${keyOf(c)}"
 
     @SuppressLint("MissingPermission")
     private suspend fun readNow(c: BluetoothGattCharacteristic): ByteArray? {
-        val status = op { it.readCharacteristic(c) }
+        val status = op(readKey(c)) { it.readCharacteristic(c) }
         if (status != BluetoothGatt.GATT_SUCCESS) return null
         return _values.value[keyOf(c)]
     }
@@ -203,7 +227,7 @@ class GattInspectorRepository(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun read(c: BluetoothGattCharacteristic) {
         scope.launch {
-            val status = op { it.readCharacteristic(c) }
+            val status = op(readKey(c)) { it.readCharacteristic(c) }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 _message.value = if (status == -2) "Read timed out." else "Read failed (status $status) — it may need pairing."
             }
@@ -229,7 +253,7 @@ class GattInspectorRepository(private val context: Context) {
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
         log("Write ${shortName(c)}: ${value.toHex()}")
-        return op { gatt ->
+        return op(writeKey(c)) { gatt ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 gatt.writeCharacteristic(c, value, writeType) == BluetoothStatusCodes.SUCCESS
             } else {
@@ -248,7 +272,7 @@ class GattInspectorRepository(private val context: Context) {
     @Suppress("DEPRECATION")
     private suspend fun setNotifyNow(c: BluetoothGattCharacteristic, enable: Boolean): Boolean {
         val gatt = bluetoothGatt ?: return false
-        if (!gatt.setCharacteristicNotification(c, enable)) {
+        if (!runCatching { gatt.setCharacteristicNotification(c, enable) }.getOrDefault(false)) {
             _message.value = "Android refused the subscription."
             return false
         }
@@ -259,7 +283,7 @@ class GattInspectorRepository(private val context: Context) {
                 c.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 -> BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                 else -> BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
             }
-            val status = op { g ->
+            val status = op(notifyKey(c)) { g ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     g.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
                 } else {
@@ -272,6 +296,7 @@ class GattInspectorRepository(private val context: Context) {
                 return false
             }
         }
+        if (enable) subscriptions.add(keyOf(c)) else subscriptions.remove(keyOf(c))
         _notifying.update { if (enable) it + keyOf(c) else it - keyOf(c) }
         log("${if (enable) "Subscribed to" else "Unsubscribed from"} ${shortName(c)}")
         return true
@@ -318,8 +343,10 @@ class GattInspectorRepository(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun afterDiscovery() {
-        scope.launch {
-            val mtuStatus = op { it.requestMtu(517) }
+        setUpJob?.cancel()
+        setUpJob = scope.launch {
+            resubscribe()
+            val mtuStatus = op(MTU_KEY) { it.requestMtu(517) }
             if (mtuStatus == BluetoothGatt.GATT_SUCCESS) log("MTU ${_mtu.value}")
 
             val wanted = listOf(
@@ -340,6 +367,14 @@ class GattInspectorRepository(private val context: Context) {
         }
     }
 
+    /** After an automatic reconnect: asks again for what the user was subscribed to, the terminal included. */
+    private suspend fun resubscribe() {
+        for (key in subscriptions.toList()) {
+            val c = _gattServices.value.asSequence().flatMap { it.characteristics.asSequence() }.firstOrNull { keyOf(it) == key }
+            if (c != null && !setNotifyNow(c, true)) log("Couldn't subscribe to ${shortName(c)} again")
+        }
+    }
+
     private fun findCharacteristic(service: UUID, characteristic: UUID): BluetoothGattCharacteristic? =
         _gattServices.value.firstOrNull { it.uuid == service }?.getCharacteristic(characteristic)
 
@@ -349,7 +384,7 @@ class GattInspectorRepository(private val context: Context) {
         AssignedNumbers.characteristic(c.uuid.toString()) ?: GattValueDecoder.shortId(c.uuid.toString())
 
     private fun log(text: String) {
-        val entry = GattLogEntry(timeFmt.format(Date()), text)
+        val entry = GattLogEntry(LocalTime.now().format(timeFmt), text)
         _log.update { (it + entry).takeLast(300) }
     }
 
@@ -360,6 +395,7 @@ class GattInspectorRepository(private val context: Context) {
     private val callback = object : BluetoothGattCallback() {
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (!isCurrent(gatt)) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     _connectionState.value = GattConnectionState.CONNECTED
@@ -367,10 +403,10 @@ class GattInspectorRepository(private val context: Context) {
                     gatt.discoverServices()
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    complete(-3)
+                    pending?.done?.complete(-3)
+                    _notifying.value = emptySet()
                     log("Disconnected (status $status)")
                     when {
-                        userDisconnected -> _connectionState.value = GattConnectionState.DISCONNECTED
                         autoReconnect -> {
                             _connectionState.value = GattConnectionState.RECONNECTING
                             runCatching { gatt.connect() }
@@ -383,7 +419,7 @@ class GattInspectorRepository(private val context: Context) {
                                 _message.value = "Link closed with status $status. The device may require pairing or be out of range."
                             }
                             runCatching { gatt.close() }
-                            if (bluetoothGatt == gatt) bluetoothGatt = null
+                            synchronized(gattLock) { if (bluetoothGatt === gatt) bluetoothGatt = null }
                         }
                     }
                 }
@@ -391,6 +427,7 @@ class GattInspectorRepository(private val context: Context) {
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (!isCurrent(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 _gattServices.value = gatt.services
                 _connectionState.value = GattConnectionState.READY
@@ -403,8 +440,9 @@ class GattInspectorRepository(private val context: Context) {
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+            if (!isCurrent(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) _mtu.value = mtu
-            complete(status)
+            complete(MTU_KEY, status)
         }
 
         override fun onCharacteristicRead(
@@ -413,13 +451,14 @@ class GattInspectorRepository(private val context: Context) {
             value: ByteArray,
             status: Int
         ) {
+            if (!isCurrent(gatt)) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 storeValue(characteristic, value)
                 log("Read ${shortName(characteristic)}: ${value.toHex()}")
             } else {
                 log("Read ${shortName(characteristic)} failed, status $status")
             }
-            complete(status)
+            complete(readKey(characteristic), status)
         }
 
         @Deprecated("Used on Android 12 and older")
@@ -431,14 +470,15 @@ class GattInspectorRepository(private val context: Context) {
         }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            complete(status)
+            if (isCurrent(gatt)) complete(writeKey(characteristic), status)
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            complete(status)
+            if (isCurrent(gatt)) descriptor.characteristic?.let { complete(notifyKey(it), status) }
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
+            if (!isCurrent(gatt)) return
             storeValue(characteristic, value)
             val profile = _uartProfile.value
             if (uartActive && profile != null && characteristic.uuid == profile.tx) {
@@ -456,5 +496,9 @@ class GattInspectorRepository(private val context: Context) {
                 onCharacteristicChanged(gatt, characteristic, characteristic.value ?: ByteArray(0))
             }
         }
+    }
+
+    private companion object {
+        const val MTU_KEY = "mtu"
     }
 }

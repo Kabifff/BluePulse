@@ -387,7 +387,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { u.download() }
     }
 
-    fun installUpdate() = updater?.install()
+    fun installUpdate() {
+        val u = updater ?: return
+        viewModelScope.launch { u.install() }
+    }
 
     // Terminal macros
     fun setMacro(index: Int, macro: Macro?) = settings.setMacro(index, macro)

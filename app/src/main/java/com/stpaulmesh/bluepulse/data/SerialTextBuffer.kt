@@ -35,18 +35,20 @@ class SerialTextBuffer(
     @Volatile var hexView: Boolean = false
 
     private val lineBuffer = StringBuilder()
+    /** The first bytes of a character whose other bytes come in the next packet. */
+    private var partial = ByteArray(0)
     private var atLineStart = true
     private val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     @Synchronized
     fun appendIncoming(bytes: ByteArray) {
+        val decoded = decode(bytes)
         if (hexView) {
             append(prefix() + bytes.joinToString(" ") { "%02X".format(it) } + "\n")
             atLineStart = true
         } else {
-            append(stamp(String(bytes, Charsets.UTF_8)))
+            append(stamp(decoded))
         }
-        val decoded = String(bytes, Charsets.UTF_8)
         lineBuffer.append(decoded)
         var nl = lineBuffer.indexOf("\n")
         while (nl >= 0) {
@@ -55,6 +57,30 @@ class SerialTextBuffer(
             nl = lineBuffer.indexOf("\n")
         }
         if (lineBuffer.length > 4_096) lineBuffer.setLength(0)
+    }
+
+    /** UTF-8 text, holding back a character that was cut off by the end of the packet until the rest arrives. */
+    private fun decode(bytes: ByteArray): String {
+        val all = partial + bytes
+        val cut = incompleteTail(all)
+        partial = all.copyOfRange(all.size - cut, all.size)
+        return String(all, 0, all.size - cut, Charsets.UTF_8)
+    }
+
+    /** How many bytes at the end of [b] start a UTF-8 character without finishing it (0 to 3). */
+    private fun incompleteTail(b: ByteArray): Int {
+        for (back in 1..minOf(3, b.size)) {
+            val v = b[b.size - back].toInt() and 0xFF
+            if (v and 0xC0 == 0x80) continue // a middle byte: its first byte is further back
+            val length = when {
+                v in 0xC2..0xDF -> 2
+                v in 0xE0..0xEF -> 3
+                v in 0xF0..0xF4 -> 4
+                else -> 1
+            }
+            return if (length > back) back else 0
+        }
+        return 0
     }
 
     /** Shows something the user sent (local echo) or a status line, on its own line. */
@@ -69,6 +95,7 @@ class SerialTextBuffer(
     fun clear() {
         _text.value = ""
         lineBuffer.setLength(0)
+        partial = ByteArray(0)
         atLineStart = true
     }
 
