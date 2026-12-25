@@ -1,0 +1,1 @@
+Blue Pulse 1.5.1: the GitHub version's update check now says when a release only has a test build for Android. No other changes.

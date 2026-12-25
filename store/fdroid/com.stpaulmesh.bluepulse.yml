@@ -50,7 +50,14 @@ Builds:
     gradle:
       - store
 
+  - versionName: 1.5.1
+    versionCode: 8
+    commit: v1.5.1
+    subdir: app
+    gradle:
+      - store
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
-CurrentVersion: 1.5.0
-CurrentVersionCode: 7
+CurrentVersion: 1.5.1
+CurrentVersionCode: 8
