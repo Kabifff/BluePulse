@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Battery readings of your Bluetooth devices over time: headphones, watches, keyboards, and each
@@ -27,6 +28,7 @@ import java.io.File
  */
 class BatteryHistoryStore(private val context: Context, private val settings: SettingsStore) {
     private val file = File(context.filesDir, "battery_history.json")
+    private val writer = Executors.newSingleThreadExecutor()
     private val _readings = MutableStateFlow(load())
     /** Every stored reading, oldest first. */
     val readings: StateFlow<List<BatteryReading>> = _readings
@@ -74,10 +76,14 @@ class BatteryHistoryStore(private val context: Context, private val settings: Se
         list.forEach {
             arr.put(JSONObject().put("k", it.key).put("l", it.label).put("t", it.timeMs).put("p", it.percent).put("c", it.charging))
         }
-        runCatching {
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(arr.toString())
-            tmp.renameTo(file)
+        val text = arr.toString()
+        // Off the caller's thread (often the main one); one writer keeps the saves in order.
+        writer.execute {
+            runCatching {
+                val tmp = File(file.path + ".tmp")
+                tmp.writeText(text)
+                tmp.renameTo(file)
+            }
         }
     }
 

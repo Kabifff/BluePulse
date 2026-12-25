@@ -32,6 +32,8 @@ object ScanLog {
     private val aggregator = ScanLogAggregator()
     private val lock = Any()
     private var lastPruneMs = 0L
+    /** The minute being collected; finished minutes are only looked for when it changes. */
+    private var currentMinute = 0L
 
     fun init(context: Context, settingsStore: SettingsStore) {
         dir = File(context.filesDir, "scanlog").apply { mkdirs() }
@@ -45,7 +47,8 @@ object ScanLog {
         if (!enabled) return
         val done = synchronized(lock) {
             aggregator.add(address, name, rssi, timeMs)
-            aggregator.drain(timeMs)
+            val minute = ScanLogAggregator.minuteOf(timeMs)
+            if (minute == currentMinute) emptyList() else aggregator.drain(timeMs).also { currentMinute = minute }
         }
         if (done.isNotEmpty()) write(done, timeMs)
     }
