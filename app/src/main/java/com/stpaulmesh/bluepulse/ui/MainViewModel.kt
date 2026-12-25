@@ -25,6 +25,7 @@ import com.stpaulmesh.bluepulse.data.AudioRule
 import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
+import com.stpaulmesh.bluepulse.data.AutoConnector
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.domain.BatteryReading
 import com.stpaulmesh.bluepulse.domain.BatteryStats
@@ -351,6 +352,22 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val openScreenRequest: StateFlow<String?> = _openScreen
     fun openScreen(screen: String) { _openScreen.value = screen }
     fun consumeOpenScreen() { _openScreen.value = null }
+
+    // Auto-connect
+    val autoConnectOrder: StateFlow<List<String>> = settings.autoConnectOrder.state
+    val autoConnectWaitSec: StateFlow<Int> = settings.autoConnectWaitSec.state
+    val autoConnectRounds: StateFlow<Int> = settings.autoConnectRounds.state
+    val autoConnectPreferHigher: StateFlow<Boolean> = settings.autoConnectPreferHigher.state
+    val autoConnectOnBluetoothOn: StateFlow<Boolean> = settings.autoConnectOnBluetoothOn.state
+    val autoConnectStatus: StateFlow<String?> = AutoConnector.status
+    val autoConnectRunning: StateFlow<Boolean> = AutoConnector.running
+    fun setAutoConnectOrder(order: List<String>) = settings.autoConnectOrder.set(order)
+    fun setAutoConnectWaitSec(s: Int) = settings.autoConnectWaitSec.set(s.coerceIn(3, 60))
+    fun setAutoConnectRounds(n: Int) = settings.autoConnectRounds.set(n.coerceIn(1, 5))
+    fun setAutoConnectPreferHigher(on: Boolean) = settings.autoConnectPreferHigher.set(on)
+    fun setAutoConnectOnBluetoothOn(on: Boolean) = settings.autoConnectOnBluetoothOn.set(on)
+    fun runAutoConnect() = AutoConnector.run(app, settings)
+    fun cancelAutoConnect() = AutoConnector.cancel()
 
     // Battery history
     val batterySummaries: StateFlow<List<BatterySummary>> = batteryStore.readings

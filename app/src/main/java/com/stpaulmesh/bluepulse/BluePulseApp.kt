@@ -11,7 +11,9 @@ package com.stpaulmesh.bluepulse
 
 import android.app.Application
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import com.stpaulmesh.bluepulse.data.AutoConnector
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -49,6 +51,7 @@ class BluePulseApp : Application() {
         batteryHistory = BatteryHistoryStore(this, settings)
         EarbudsMonitor.onReading = batteryHistory::recordEarbuds
         listenForBatteryReports()
+        listenForBluetoothOn()
     }
 
     /**
@@ -72,6 +75,21 @@ class BluePulseApp : Application() {
         // A protected system broadcast: only Android can send it.
         runCatching {
             ContextCompat.registerReceiver(this, receiver, IntentFilter(ACTION_BATTERY_LEVEL_CHANGED), ContextCompat.RECEIVER_EXPORTED)
+        }
+    }
+
+    /** Connect the preferred audio device when Bluetooth comes on (only heard while Blue Pulse runs). */
+    private fun listenForBluetoothOn() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) != BluetoothAdapter.STATE_ON) return
+                if (!settings.autoConnectOnBluetoothOn.value || settings.autoConnectOrder.value.isEmpty()) return
+                // Give Android a moment: it reconnects the last device by itself first.
+                android.os.Handler(mainLooper).postDelayed({ AutoConnector.run(this@BluePulseApp, settings) }, 4_000)
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         }
     }
 

@@ -319,6 +319,30 @@ class SettingsStore(context: Context) {
         }
     }
 
+    /** A saved ordered list of strings (like Bluetooth addresses) that the UI can watch. */
+    inner class StringListPref(private val key: String) {
+        private val flow = MutableStateFlow(prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() })
+        val state: StateFlow<List<String>> = flow
+        val value: List<String> get() = flow.value
+        fun set(v: List<String>) {
+            val clean = v.map { it.trim() }.filter { it.isNotEmpty() && ',' !in it }.distinct()
+            prefs.edit().putString(key, clean.joinToString(",")).apply()
+            flow.value = clean
+        }
+    }
+
+    // Auto-connect
+    /** Audio devices to connect, most wanted first. */
+    val autoConnectOrder = StringListPref("auto_connect_order")
+    /** Seconds to wait for each device before trying the next. */
+    val autoConnectWaitSec = IntPref("auto_connect_wait", 8)
+    /** Rounds through the list before giving up. */
+    val autoConnectRounds = IntPref("auto_connect_rounds", 2)
+    /** Switch to a device higher on the list even when a lower one is already connected. */
+    val autoConnectPreferHigher = BoolPref("auto_connect_prefer_higher", false)
+    /** Run when Bluetooth is turned on (while Blue Pulse is running in the background). */
+    val autoConnectOnBluetoothOn = BoolPref("auto_connect_on_bt_on", true)
+
     // Earbuds (AirPods / Beats)
     /** Show a notification with each earbud's and the case's battery when they connect. */
     val earbudsPopup = BoolPref("earbuds_popup", true)

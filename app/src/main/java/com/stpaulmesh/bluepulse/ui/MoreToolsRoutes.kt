@@ -13,12 +13,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Screens reached from the Tools tab that were added after the first set (earbuds, battery…). */
-internal val MORE_TOOL_ROUTES = setOf("earbuds", "battery")
+internal val MORE_TOOL_ROUTES = setOf("earbuds", "battery", "autoconnect")
 
 /** Their entries in the Tools list. */
 internal fun moreToolEntries(navigate: (String) -> Unit): List<ToolEntry> = listOf(
@@ -30,6 +31,10 @@ internal fun moreToolEntries(navigate: (String) -> Unit): List<ToolEntry> = list
         Icons.Filled.CheckCircle, "Battery history",
         "Battery of your headsets, watches and AirPods over time, how fast they drain, and a low-battery alert"
     ) { navigate("battery") },
+    ToolEntry(
+        Icons.Filled.Refresh, "Auto-connect audio",
+        "Connect your headphones, speaker or car in your order of preference, with retries and a Quick Settings tile"
+    ) { navigate("autoconnect") },
 )
 
 @Composable
@@ -73,6 +78,29 @@ internal fun MoreToolsRoute(
                 onRefresh = { withBluetooth { viewModel.refreshBatteries() } },
                 onForget = viewModel::forgetBattery,
                 onClear = viewModel::clearBatteryHistory,
+                onBack = onBack
+            )
+        }
+        "autoconnect" -> {
+            val paired by viewModel.pairedDevices.collectAsStateWithLifecycle()
+            val order by viewModel.autoConnectOrder.collectAsStateWithLifecycle()
+            val wait by viewModel.autoConnectWaitSec.collectAsStateWithLifecycle()
+            val rounds by viewModel.autoConnectRounds.collectAsStateWithLifecycle()
+            val higher by viewModel.autoConnectPreferHigher.collectAsStateWithLifecycle()
+            val btOn by viewModel.autoConnectOnBluetoothOn.collectAsStateWithLifecycle()
+            val status by viewModel.autoConnectStatus.collectAsStateWithLifecycle()
+            val running by viewModel.autoConnectRunning.collectAsStateWithLifecycle()
+            AutoConnectScreen(
+                paired = paired, order = order, waitSec = wait, rounds = rounds, preferHigher = higher,
+                onBluetoothOn = btOn, status = status, running = running,
+                onOrderChange = viewModel::setAutoConnectOrder,
+                onWaitChange = viewModel::setAutoConnectWaitSec,
+                onRoundsChange = viewModel::setAutoConnectRounds,
+                onPreferHigherChange = viewModel::setAutoConnectPreferHigher,
+                onBluetoothOnChange = viewModel::setAutoConnectOnBluetoothOn,
+                onRun = { withBluetooth { viewModel.runAutoConnect() } },
+                onCancel = viewModel::cancelAutoConnect,
+                onLoadDevices = { withBluetooth { viewModel.openDeviceManager() } },
                 onBack = onBack
             )
         }
