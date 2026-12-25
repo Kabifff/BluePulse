@@ -325,6 +325,11 @@ class SettingsStore(context: Context) {
     /** Pause media when an earbud comes out of an ear, and resume when it goes back. */
     val earDetection = BoolPref("ear_detection", false)
 
+    // Battery history
+    /** Warn once when a Bluetooth device's battery drops below [lowBatteryPercent]. */
+    val lowBatteryAlert = BoolPref("low_battery_alert", true)
+    val lowBatteryPercent = IntPref("low_battery_percent", 20)
+
     companion object {
         const val MACRO_COUNT = 6
         private const val KEY_ALERT_LEFT = "alert_left_behind"

@@ -53,6 +53,13 @@ class BluetoothEventReceiver : BroadcastReceiver() {
 
         // AirPods / Beats: battery popup and ear detection run while they're connected.
         if (connected) EarbudsMonitor.onAudioDeviceConnected(name) else EarbudsMonitor.onAudioDeviceDisconnected(name)
+        // Battery: headsets report their level a few seconds after connecting.
+        if (connected) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                val level = runCatching { device.javaClass.getMethod("getBatteryLevel").invoke(device) as? Int }.getOrNull()
+                app.batteryHistory.recordDevice(address, name, level?.takeIf { it in 0..100 })
+            }, BATTERY_READ_DELAY_MS)
+        }
 
         val rule = app.settings.audioRule(address) ?: return
         if (!connected) return
@@ -79,5 +86,6 @@ class BluetoothEventReceiver : BroadcastReceiver() {
 
     private companion object {
         const val APPLY_DELAY_MS = 3_000L
+        const val BATTERY_READ_DELAY_MS = 6_000L
     }
 }

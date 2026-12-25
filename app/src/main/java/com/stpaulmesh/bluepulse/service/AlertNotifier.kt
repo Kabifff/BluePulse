@@ -72,6 +72,25 @@ object AlertNotifier {
     }
 
     @SuppressLint("MissingPermission") // checked by canNotify()
+    fun lowBattery(context: Context, label: String, percent: Int) {
+        if (!canNotify(context)) return
+        ensureChannels(context)
+        val notification = NotificationCompat.Builder(context, DEVICE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_pulse)
+            .setContentTitle("$label: battery low")
+            .setContentText("$percent% left. Time to charge it.")
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context, 46, Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_OPEN, "battery"),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .setAutoCancel(true)
+            .build()
+        runCatching { NotificationManagerCompat.from(context).notify(("low:" + label).hashCode(), notification) }
+    }
+
+    @SuppressLint("MissingPermission") // checked by canNotify()
     fun favoriteNearby(context: Context, name: String, address: String) {
         if (!canNotify(context)) return
         ensureChannels(context)

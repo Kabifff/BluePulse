@@ -11,13 +11,14 @@ package com.stpaulmesh.bluepulse.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Screens reached from the Tools tab that were added after the first set (earbuds, battery…). */
-internal val MORE_TOOL_ROUTES = setOf("earbuds")
+internal val MORE_TOOL_ROUTES = setOf("earbuds", "battery")
 
 /** Their entries in the Tools list. */
 internal fun moreToolEntries(navigate: (String) -> Unit): List<ToolEntry> = listOf(
@@ -25,6 +26,10 @@ internal fun moreToolEntries(navigate: (String) -> Unit): List<ToolEntry> = list
         Icons.Filled.Person, "Earbuds battery & ear detection",
         "AirPods and Beats: each earbud's and the case's battery, a popup when they connect, pause when you take one out"
     ) { navigate("earbuds") },
+    ToolEntry(
+        Icons.Filled.CheckCircle, "Battery history",
+        "Battery of your headsets, watches and AirPods over time, how fast they drain, and a low-battery alert"
+    ) { navigate("battery") },
 )
 
 @Composable
@@ -50,6 +55,24 @@ internal fun MoreToolsRoute(
                 onEarDetectionChange = viewModel::setEarDetection,
                 onStartLooking = { withBluetooth { viewModel.startEarbudsScan() } },
                 onStopLooking = viewModel::stopEarbudsScan,
+                onBack = onBack
+            )
+        }
+        "battery" -> {
+            val summaries by viewModel.batterySummaries.collectAsStateWithLifecycle()
+            val readings by viewModel.batteryReadings.collectAsStateWithLifecycle()
+            val alertOn by viewModel.lowBatteryAlert.collectAsStateWithLifecycle()
+            val alertPct by viewModel.lowBatteryPercent.collectAsStateWithLifecycle()
+            BatteryScreen(
+                summaries = summaries,
+                readings = readings,
+                alertOn = alertOn,
+                alertPercent = alertPct,
+                onAlertChange = viewModel::setLowBatteryAlert,
+                onAlertPercentChange = viewModel::setLowBatteryPercent,
+                onRefresh = { withBluetooth { viewModel.refreshBatteries() } },
+                onForget = viewModel::forgetBattery,
+                onClear = viewModel::clearBatteryHistory,
                 onBack = onBack
             )
         }

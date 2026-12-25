@@ -10,6 +10,15 @@
 package com.stpaulmesh.bluepulse
 
 import android.app.Application
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.stpaulmesh.bluepulse.data.BatteryHistoryStore
 import com.stpaulmesh.bluepulse.data.ConnectionHistoryStore
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.data.FoundTagStore
@@ -25,6 +34,8 @@ class BluePulseApp : Application() {
         private set
     lateinit var foundTags: FoundTagStore
         private set
+    lateinit var batteryHistory: BatteryHistoryStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -35,5 +46,37 @@ class BluePulseApp : Application() {
         KeyFinders.init(this, settings)
         WifiScanner.init(this)
         EarbudsMonitor.init(this, settings)
+        batteryHistory = BatteryHistoryStore(this, settings)
+        EarbudsMonitor.onReading = batteryHistory::recordEarbuds
+        listenForBatteryReports()
+    }
+
+    /**
+     * Android announces a headset's new battery level with a broadcast apps can only hear while
+     * running, so this catches the readings that come in while Blue Pulse is alive. Connects are
+     * also read by [com.stpaulmesh.bluepulse.service.BluetoothEventReceiver], app closed or not.
+     */
+    @SuppressLint("MissingPermission")
+    private fun listenForBatteryReports() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1).takeIf { it in 0..100 } ?: return
+                val device: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+                }) ?: return
+                batteryHistory.recordDevice(device.address, runCatching { device.name }.getOrNull(), level)
+            }
+        }
+        // A protected system broadcast: only Android can send it.
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, IntentFilter(ACTION_BATTERY_LEVEL_CHANGED), ContextCompat.RECEIVER_EXPORTED)
+        }
+    }
+
+    private companion object {
+        const val ACTION_BATTERY_LEVEL_CHANGED = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
+        const val EXTRA_BATTERY_LEVEL = "android.bluetooth.device.extra.BATTERY_LEVEL"
     }
 }

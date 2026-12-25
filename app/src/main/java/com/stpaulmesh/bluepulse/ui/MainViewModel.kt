@@ -26,6 +26,9 @@ import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
+import com.stpaulmesh.bluepulse.domain.BatteryReading
+import com.stpaulmesh.bluepulse.domain.BatteryStats
+import com.stpaulmesh.bluepulse.domain.BatterySummary
 import com.stpaulmesh.bluepulse.domain.EarbudsReading
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
@@ -73,6 +76,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -103,6 +107,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val linkMonitor = LinkRssiMonitor(app)
     val linkState: StateFlow<LinkState> = linkMonitor.state
     private val connectionStore = (app as BluePulseApp).connectionHistory
+    private val batteryStore = (app as BluePulseApp).batteryHistory
     @Volatile private var ringing = false
 
     /** Null in the store build (F-Droid / Google Play), which the store keeps up to date. */
@@ -347,6 +352,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun openScreen(screen: String) { _openScreen.value = screen }
     fun consumeOpenScreen() { _openScreen.value = null }
 
+    // Battery history
+    val batterySummaries: StateFlow<List<BatterySummary>> = batteryStore.readings
+        .map { all -> all.groupBy { it.key }.values.mapNotNull { BatteryStats.summarize(it) }.sortedByDescending { it.latest.timeMs } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val batteryReadings: StateFlow<List<BatteryReading>> = batteryStore.readings
+    val lowBatteryAlert: StateFlow<Boolean> = settings.lowBatteryAlert.state
+    val lowBatteryPercent: StateFlow<Int> = settings.lowBatteryPercent.state
+    fun setLowBatteryAlert(on: Boolean) = settings.lowBatteryAlert.set(on)
+    fun setLowBatteryPercent(p: Int) = settings.lowBatteryPercent.set(p.coerceIn(5, 50))
+    fun forgetBattery(key: String) = batteryStore.forget(key)
+    fun clearBatteryHistory() = batteryStore.clear()
+    /** Reads the batteries of connected paired devices now. */
+    fun refreshBatteries() { pairedManager.open(); pairedManager.refresh() }
+
     // Earbuds (AirPods / Beats)
     val earbuds: StateFlow<EarbudsReading?> = EarbudsMonitor.reading
     val earbudsConnected: StateFlow<String?> = EarbudsMonitor.connectedName
@@ -460,6 +479,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // Every battery level the device manager reads goes into the battery history.
+        viewModelScope.launch {
+            pairedManager.devices.collect { list ->
+                list.filter { it.connected }.forEach { batteryStore.recordDevice(it.address, it.name, it.batteryPercent) }
+            }
+        }
         // At most one automatic check a day, and only if the user opted in.
         if (updater != null && settings.updatesEnabled.value &&
             System.currentTimeMillis() - settings.lastUpdateCheckMs > 24 * 60 * 60_000L
