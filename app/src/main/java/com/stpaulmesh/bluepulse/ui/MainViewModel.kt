@@ -25,6 +25,8 @@ import com.stpaulmesh.bluepulse.data.AudioRule
 import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
+import com.stpaulmesh.bluepulse.data.EarbudsMonitor
+import com.stpaulmesh.bluepulse.domain.EarbudsReading
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
 import com.stpaulmesh.bluepulse.data.KeyFinders
@@ -338,6 +340,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setFoundTagNote(timeMs: Long, note: String) = foundTagStore.setNote(timeMs, note)
     fun removeFoundTag(timeMs: Long) = foundTagStore.remove(timeMs)
+
+    // Screens opened from outside (a notification)
+    private val _openScreen = MutableStateFlow<String?>(null)
+    val openScreenRequest: StateFlow<String?> = _openScreen
+    fun openScreen(screen: String) { _openScreen.value = screen }
+    fun consumeOpenScreen() { _openScreen.value = null }
+
+    // Earbuds (AirPods / Beats)
+    val earbuds: StateFlow<EarbudsReading?> = EarbudsMonitor.reading
+    val earbudsConnected: StateFlow<String?> = EarbudsMonitor.connectedName
+    val earbudsBackgroundScan: StateFlow<Boolean> = EarbudsMonitor.backgroundScan
+    val earbudsPopup: StateFlow<Boolean> = settings.earbudsPopup.state
+    val earDetection: StateFlow<Boolean> = settings.earDetection.state
+    fun setEarbudsPopup(on: Boolean) = settings.earbudsPopup.set(on)
+    fun setEarDetection(on: Boolean) {
+        settings.earDetection.set(on)
+        if (on && EarbudsMonitor.connectedName.value != null) EarbudsMonitor.startBackgroundScan()
+    }
+    /** Looks for earbuds now, even if none are connected (to check their batteries in the case). */
+    fun startEarbudsScan(): Boolean = EarbudsMonitor.startBackgroundScan()
+    fun stopEarbudsScan() { if (EarbudsMonitor.connectedName.value == null) EarbudsMonitor.stopBackgroundScan() }
 
     // My trackers
     fun claimTracker(address: String, nickname: String, type: TrackerType) {

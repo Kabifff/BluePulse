@@ -21,6 +21,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import com.stpaulmesh.bluepulse.BluePulseApp
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
+import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.data.LocationHelper
 
 /**
@@ -49,6 +50,9 @@ class BluetoothEventReceiver : BroadcastReceiver() {
         app.connectionHistory.record(
             ConnectionEvent(address, name, connected, System.currentTimeMillis(), where?.lat, where?.lon)
         )
+
+        // AirPods / Beats: battery popup and ear detection run while they're connected.
+        if (connected) EarbudsMonitor.onAudioDeviceConnected(name) else EarbudsMonitor.onAudioDeviceDisconnected(name)
 
         val rule = app.settings.audioRule(address) ?: return
         if (!connected) return

@@ -297,6 +297,34 @@ class SettingsStore(context: Context) {
         }
     }.getOrDefault(emptyMap())
 
+    /** A saved on/off setting that the UI can watch. */
+    inner class BoolPref(private val key: String, default: Boolean) {
+        private val flow = MutableStateFlow(prefs.getBoolean(key, default))
+        val state: StateFlow<Boolean> = flow
+        val value: Boolean get() = flow.value
+        fun set(v: Boolean) {
+            prefs.edit().putBoolean(key, v).apply()
+            flow.value = v
+        }
+    }
+
+    /** A saved number setting that the UI can watch. */
+    inner class IntPref(private val key: String, default: Int) {
+        private val flow = MutableStateFlow(prefs.getInt(key, default))
+        val state: StateFlow<Int> = flow
+        val value: Int get() = flow.value
+        fun set(v: Int) {
+            prefs.edit().putInt(key, v).apply()
+            flow.value = v
+        }
+    }
+
+    // Earbuds (AirPods / Beats)
+    /** Show a notification with each earbud's and the case's battery when they connect. */
+    val earbudsPopup = BoolPref("earbuds_popup", true)
+    /** Pause media when an earbud comes out of an ear, and resume when it goes back. */
+    val earDetection = BoolPref("ear_detection", false)
+
     companion object {
         const val MACRO_COUNT = 6
         private const val KEY_ALERT_LEFT = "alert_left_behind"

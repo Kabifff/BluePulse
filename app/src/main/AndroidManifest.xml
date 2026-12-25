@@ -73,6 +73,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- AirPods / Beats messages from the background scan that runs while they're connected. -->
+        <receiver
+            android:name=".service.EarbudsScanReceiver"
+            android:exported="false" />
+
         <!-- Stop button on the "here's your phone" notification (a key finder's button rings the phone). -->
         <receiver
             android:name=".service.PhoneRingerStopReceiver"

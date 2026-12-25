@@ -128,6 +128,10 @@ class MainActivity : ComponentActivity() {
             intent.action = null
             withBluetooth { viewModel.startScanning() }
         }
+        intent?.getStringExtra(EXTRA_OPEN)?.let { screen ->
+            intent.removeExtra(EXTRA_OPEN)
+            viewModel.openScreen(screen)
+        }
     }
 
     override fun onResume() {
@@ -306,5 +310,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_START_SCAN = "com.stpaulmesh.bluepulse.action.START_SCAN"
+        /** A screen to open, like "earbuds" (from a notification). */
+        const val EXTRA_OPEN = "com.stpaulmesh.bluepulse.extra.OPEN"
     }
 }

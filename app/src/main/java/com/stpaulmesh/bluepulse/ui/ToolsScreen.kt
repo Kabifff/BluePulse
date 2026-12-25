@@ -55,7 +55,9 @@ fun ToolsScreen(
     onSendFile: () -> Unit,
     onShareApp: () -> Unit,
     onMakeDiscoverable: () -> Unit,
-    bottomBar: @Composable () -> Unit
+    bottomBar: @Composable () -> Unit,
+    /** More tools, listed first. */
+    extraTools: List<ToolEntry> = emptyList()
 ) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("Tools") }) },
@@ -69,6 +71,7 @@ fun ToolsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            extraTools.forEach { ToolCard(it.icon, it.title, it.subtitle, it.onClick) }
             ToolCard(Icons.AutoMirrored.Filled.List, "Paired devices & audio",
                 "Battery, connection, codec, connect / disconnect, unpair, and a saved volume per device", onOpenDeviceManager)
             ToolCard(Icons.Filled.DateRange, "Connection history",
@@ -90,6 +93,9 @@ fun ToolsScreen(
         }
     }
 }
+
+/** One entry in the Tools list. */
+data class ToolEntry(val icon: ImageVector, val title: String, val subtitle: String, val onClick: () -> Unit)
 
 @Composable
 private fun ToolCard(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) {

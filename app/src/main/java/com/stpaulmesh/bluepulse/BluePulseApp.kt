@@ -11,6 +11,7 @@ package com.stpaulmesh.bluepulse
 
 import android.app.Application
 import com.stpaulmesh.bluepulse.data.ConnectionHistoryStore
+import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.data.FoundTagStore
 import com.stpaulmesh.bluepulse.data.KeyFinders
 import com.stpaulmesh.bluepulse.data.ScanManager
@@ -33,5 +34,6 @@ class BluePulseApp : Application() {
         ScanManager.init(this, settings)
         KeyFinders.init(this, settings)
         WifiScanner.init(this)
+        EarbudsMonitor.init(this, settings)
     }
 }
