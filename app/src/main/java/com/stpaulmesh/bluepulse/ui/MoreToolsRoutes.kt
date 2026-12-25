@@ -12,14 +12,21 @@ package com.stpaulmesh.bluepulse.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Screens reached from the Tools tab that were added after the first set (earbuds, battery…). */
-internal val MORE_TOOL_ROUTES = setOf("earbuds", "battery", "autoconnect")
+internal val MORE_TOOL_ROUTES = setOf("earbuds", "battery", "autoconnect", "scanlog")
 
 /** Their entries in the Tools list. */
 internal fun moreToolEntries(navigate: (String) -> Unit): List<ToolEntry> = listOf(
@@ -35,6 +42,10 @@ internal fun moreToolEntries(navigate: (String) -> Unit): List<ToolEntry> = list
         Icons.Filled.Refresh, "Auto-connect audio",
         "Connect your headphones, speaker or car in your order of preference, with retries and a Quick Settings tile"
     ) { navigate("autoconnect") },
+    ToolEntry(
+        Icons.Filled.DateRange, "Scan log",
+        "Keep a long-term log of every device heard, with charts per device and JSON export"
+    ) { navigate("scanlog") },
 )
 
 @Composable
@@ -101,6 +112,40 @@ internal fun MoreToolsRoute(
                 onRun = { withBluetooth { viewModel.runAutoConnect() } },
                 onCancel = viewModel::cancelAutoConnect,
                 onLoadDevices = { withBluetooth { viewModel.openDeviceManager() } },
+                onBack = onBack
+            )
+        }
+        "scanlog" -> {
+            val enabled by viewModel.scanLogEnabled.collectAsStateWithLifecycle()
+            val days by viewModel.scanLogDays.collectAsStateWithLifecycle()
+            val devices by viewModel.scanLogDevices.collectAsStateWithLifecycle()
+            val bytes by viewModel.scanLogBytes.collectAsStateWithLifecycle()
+            val loading by viewModel.scanLogLoading.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            ScanLogScreen(
+                enabled = enabled, days = days, devices = devices, sizeBytes = bytes, loading = loading,
+                onEnabledChange = viewModel::setScanLogEnabled,
+                onDaysChange = viewModel::setScanLogDays,
+                onRefresh = viewModel::refreshScanLog,
+                loadEntries = viewModel::scanLogEntries,
+                onExport = { address ->
+                    scope.launch {
+                        val file = viewModel.exportScanLog(address)
+                        if (file == null) {
+                            Toast.makeText(context, "Couldn't write the export.", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+                        val send = Intent(Intent.ACTION_SEND)
+                            .setType("application/json")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .putExtra(Intent.EXTRA_SUBJECT, file.name)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(Intent.createChooser(send, "Export scan log"))
+                    }
+                },
+                onClear = viewModel::clearScanLog,
                 onBack = onBack
             )
         }

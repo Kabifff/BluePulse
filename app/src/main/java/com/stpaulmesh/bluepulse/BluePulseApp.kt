@@ -22,6 +22,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.stpaulmesh.bluepulse.data.BatteryHistoryStore
 import com.stpaulmesh.bluepulse.data.ConnectionHistoryStore
+import com.stpaulmesh.bluepulse.data.ScanLog
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.data.FoundTagStore
 import com.stpaulmesh.bluepulse.data.KeyFinders
@@ -48,6 +49,7 @@ class BluePulseApp : Application() {
         KeyFinders.init(this, settings)
         WifiScanner.init(this)
         EarbudsMonitor.init(this, settings)
+        ScanLog.init(this, settings)
         batteryHistory = BatteryHistoryStore(this, settings)
         EarbudsMonitor.onReading = batteryHistory::recordEarbuds
         listenForBatteryReports()

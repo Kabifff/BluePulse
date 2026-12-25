@@ -331,6 +331,12 @@ class SettingsStore(context: Context) {
         }
     }
 
+    // Scan log
+    /** Keep a long-term, per-minute log of every device heard while scanning. */
+    val scanLogEnabled = BoolPref("scan_log_enabled", false)
+    /** Days the scan log keeps: 1, 7 or 30. */
+    val scanLogDays = IntPref("scan_log_days", 7)
+
     // Bluetooth remote
     /** Keyboard layout of the computer the remote types on (a [com.stpaulmesh.bluepulse.hid.KeyboardLayout] name). */
     val hidLayout = StringListPref("hid_layout")

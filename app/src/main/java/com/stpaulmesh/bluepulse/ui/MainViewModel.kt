@@ -26,6 +26,9 @@ import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.AutoConnector
+import com.stpaulmesh.bluepulse.data.ScanLog
+import com.stpaulmesh.bluepulse.domain.ScanLogDevice
+import com.stpaulmesh.bluepulse.domain.ScanLogEntry
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.domain.BatteryReading
 import com.stpaulmesh.bluepulse.domain.BatteryStats
@@ -353,6 +356,37 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val openScreenRequest: StateFlow<String?> = _openScreen
     fun openScreen(screen: String) { _openScreen.value = screen }
     fun consumeOpenScreen() { _openScreen.value = null }
+
+    // Scan log
+    val scanLogEnabled: StateFlow<Boolean> = settings.scanLogEnabled.state
+    val scanLogDays: StateFlow<Int> = settings.scanLogDays.state
+    fun setScanLogEnabled(on: Boolean) {
+        settings.scanLogEnabled.set(on)
+        if (!on) viewModelScope.launch(Dispatchers.IO) { ScanLog.flush() }
+    }
+    fun setScanLogDays(days: Int) {
+        settings.scanLogDays.set(days)
+        viewModelScope.launch(Dispatchers.IO) { ScanLog.prune(); loadScanLog() }
+    }
+    private val _scanLogDevices = MutableStateFlow<List<ScanLogDevice>>(emptyList())
+    val scanLogDevices: StateFlow<List<ScanLogDevice>> = _scanLogDevices
+    private val _scanLogBytes = MutableStateFlow(0L)
+    val scanLogBytes: StateFlow<Long> = _scanLogBytes
+    private val _scanLogLoading = MutableStateFlow(false)
+    val scanLogLoading: StateFlow<Boolean> = _scanLogLoading
+    fun refreshScanLog() { viewModelScope.launch(Dispatchers.IO) { loadScanLog() } }
+    private fun loadScanLog() {
+        _scanLogLoading.value = true
+        ScanLog.flush()
+        _scanLogDevices.value = ScanLog.devices()
+        _scanLogBytes.value = ScanLog.sizeBytes()
+        _scanLogLoading.value = false
+    }
+    suspend fun scanLogEntries(address: String): List<ScanLogEntry> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { ScanLog.entries(address).toList() }
+    suspend fun exportScanLog(address: String?): File? =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { ScanLog.export(app.cacheDir, address) }
+    fun clearScanLog() { viewModelScope.launch(Dispatchers.IO) { ScanLog.clear(); loadScanLog() } }
 
     // Bluetooth remote
     val hidLayout: StateFlow<KeyboardLayout> = settings.hidLayout.state

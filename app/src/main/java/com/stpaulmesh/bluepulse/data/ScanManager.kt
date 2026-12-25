@@ -165,6 +165,7 @@ object ScanManager {
         _state.update { it.copy(isScanning = false) }
         KeyFinders.stopWatching()
         trackerHistory.save()
+        scope.launch { ScanLog.flush() }
         scope.launch { WidgetUpdater.push(appContext, "IDLE", 0, force = true) }
     }
 
@@ -279,6 +280,7 @@ object ScanManager {
             estimateAdvertisingIntervalMs(times.toList())
         }
         _samples.tryEmit(RssiPoint(address, now, result.rssi))
+        ScanLog.record(address, name, result.rssi, now)
         result.scanRecord?.getManufacturerSpecificData(AppleEarbuds.APPLE_COMPANY_ID)?.let {
             EarbudsMonitor.onAdvertisement(it, result.rssi, now)
         }
