@@ -117,7 +117,17 @@ fun BluePulseRoot(
     }
     val startScan = { withBluetooth { viewModel.startScanning() } }
 
+    val openScreenRequest by viewModel.openScreenRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openScreenRequest) {
+        openScreenRequest?.let {
+            if (it in MORE_TOOL_ROUTES) route = it
+            viewModel.consumeOpenScreen()
+        }
+    }
+
     when {
+        route in MORE_TOOL_ROUTES -> MoreToolsRoute(route, viewModel, withBluetooth) { route = "tools" }
+
         route.startsWith("device:") -> {
             val address = route.removePrefix("device:")
             BackHandler { route = "scan" }
@@ -344,11 +354,14 @@ fun BluePulseRoot(
         route == "hid" -> {
             val status by viewModel.hid.status.collectAsStateWithLifecycle()
             val paired by viewModel.pairedDevices.collectAsStateWithLifecycle()
+            val layout by viewModel.hidLayout.collectAsStateWithLifecycle()
             BackHandler { route = "tools" }
             HidRemoteScreen(
                 status = status,
                 controller = viewModel.hid,
                 pairedDevices = paired,
+                layout = layout,
+                onLayoutChange = viewModel::setHidLayout,
                 onMakeDiscoverable = onMakeDiscoverable,
                 onBack = { route = "tools" }
             )
@@ -404,7 +417,8 @@ fun BluePulseRoot(
             onSendFile = onSendFile,
             onShareApp = onShareApp,
             onMakeDiscoverable = { withBluetooth { onMakeDiscoverable() } },
-            bottomBar = bottomBar
+            bottomBar = bottomBar,
+            extraTools = moreToolEntries { route = it }
         )
 
         route == "found" -> {

@@ -25,6 +25,15 @@ import com.stpaulmesh.bluepulse.data.AudioRule
 import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
+import com.stpaulmesh.bluepulse.data.AutoConnector
+import com.stpaulmesh.bluepulse.data.ScanLog
+import com.stpaulmesh.bluepulse.domain.ScanLogDevice
+import com.stpaulmesh.bluepulse.domain.ScanLogEntry
+import com.stpaulmesh.bluepulse.data.EarbudsMonitor
+import com.stpaulmesh.bluepulse.domain.BatteryReading
+import com.stpaulmesh.bluepulse.domain.BatteryStats
+import com.stpaulmesh.bluepulse.domain.BatterySummary
+import com.stpaulmesh.bluepulse.domain.EarbudsReading
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
 import com.stpaulmesh.bluepulse.data.KeyFinders
@@ -55,6 +64,7 @@ import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
 import com.stpaulmesh.bluepulse.hid.HidDeviceController
+import com.stpaulmesh.bluepulse.hid.KeyboardLayout
 import com.stpaulmesh.bluepulse.service.BleBackgroundService
 import com.stpaulmesh.bluepulse.tile.TileAccess
 import com.stpaulmesh.bluepulse.tile.TileAccessProvider
@@ -71,6 +81,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -101,6 +112,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val linkMonitor = LinkRssiMonitor(app)
     val linkState: StateFlow<LinkState> = linkMonitor.state
     private val connectionStore = (app as BluePulseApp).connectionHistory
+    private val batteryStore = (app as BluePulseApp).batteryHistory
     @Volatile private var ringing = false
 
     /** Null in the store build (F-Droid / Google Play), which the store keeps up to date. */
@@ -339,6 +351,94 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setFoundTagNote(timeMs: Long, note: String) = foundTagStore.setNote(timeMs, note)
     fun removeFoundTag(timeMs: Long) = foundTagStore.remove(timeMs)
 
+    // Screens opened from outside (a notification)
+    private val _openScreen = MutableStateFlow<String?>(null)
+    val openScreenRequest: StateFlow<String?> = _openScreen
+    fun openScreen(screen: String) { _openScreen.value = screen }
+    fun consumeOpenScreen() { _openScreen.value = null }
+
+    // Scan log
+    val scanLogEnabled: StateFlow<Boolean> = settings.scanLogEnabled.state
+    val scanLogDays: StateFlow<Int> = settings.scanLogDays.state
+    fun setScanLogEnabled(on: Boolean) {
+        settings.scanLogEnabled.set(on)
+        if (!on) viewModelScope.launch(Dispatchers.IO) { ScanLog.flush() }
+    }
+    fun setScanLogDays(days: Int) {
+        settings.scanLogDays.set(days)
+        viewModelScope.launch(Dispatchers.IO) { ScanLog.prune(); loadScanLog() }
+    }
+    private val _scanLogDevices = MutableStateFlow<List<ScanLogDevice>>(emptyList())
+    val scanLogDevices: StateFlow<List<ScanLogDevice>> = _scanLogDevices
+    private val _scanLogBytes = MutableStateFlow(0L)
+    val scanLogBytes: StateFlow<Long> = _scanLogBytes
+    private val _scanLogLoading = MutableStateFlow(false)
+    val scanLogLoading: StateFlow<Boolean> = _scanLogLoading
+    fun refreshScanLog() { viewModelScope.launch(Dispatchers.IO) { loadScanLog() } }
+    private fun loadScanLog() {
+        _scanLogLoading.value = true
+        ScanLog.flush()
+        _scanLogDevices.value = ScanLog.devices()
+        _scanLogBytes.value = ScanLog.sizeBytes()
+        _scanLogLoading.value = false
+    }
+    suspend fun scanLogEntries(address: String): List<ScanLogEntry> =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { ScanLog.entries(address).toList() }
+    suspend fun exportScanLog(address: String?): File? =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { ScanLog.export(app.cacheDir, address) }
+    fun clearScanLog() { viewModelScope.launch(Dispatchers.IO) { ScanLog.clear(); loadScanLog() } }
+
+    // Bluetooth remote
+    val hidLayout: StateFlow<KeyboardLayout> = settings.hidLayout.state
+        .map { KeyboardLayout.fromName(it.firstOrNull()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, KeyboardLayout.fromName(settings.hidLayout.value.firstOrNull()))
+    fun setHidLayout(l: KeyboardLayout) = settings.hidLayout.set(listOf(l.name))
+
+    // Auto-connect
+    val autoConnectOrder: StateFlow<List<String>> = settings.autoConnectOrder.state
+    val autoConnectWaitSec: StateFlow<Int> = settings.autoConnectWaitSec.state
+    val autoConnectRounds: StateFlow<Int> = settings.autoConnectRounds.state
+    val autoConnectPreferHigher: StateFlow<Boolean> = settings.autoConnectPreferHigher.state
+    val autoConnectOnBluetoothOn: StateFlow<Boolean> = settings.autoConnectOnBluetoothOn.state
+    val autoConnectStatus: StateFlow<String?> = AutoConnector.status
+    val autoConnectRunning: StateFlow<Boolean> = AutoConnector.running
+    fun setAutoConnectOrder(order: List<String>) = settings.autoConnectOrder.set(order)
+    fun setAutoConnectWaitSec(s: Int) = settings.autoConnectWaitSec.set(s.coerceIn(3, 60))
+    fun setAutoConnectRounds(n: Int) = settings.autoConnectRounds.set(n.coerceIn(1, 5))
+    fun setAutoConnectPreferHigher(on: Boolean) = settings.autoConnectPreferHigher.set(on)
+    fun setAutoConnectOnBluetoothOn(on: Boolean) = settings.autoConnectOnBluetoothOn.set(on)
+    fun runAutoConnect() = AutoConnector.run(app, settings)
+    fun cancelAutoConnect() = AutoConnector.cancel()
+
+    // Battery history
+    val batterySummaries: StateFlow<List<BatterySummary>> = batteryStore.readings
+        .map { all -> all.groupBy { it.key }.values.mapNotNull { BatteryStats.summarize(it) }.sortedByDescending { it.latest.timeMs } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val batteryReadings: StateFlow<List<BatteryReading>> = batteryStore.readings
+    val lowBatteryAlert: StateFlow<Boolean> = settings.lowBatteryAlert.state
+    val lowBatteryPercent: StateFlow<Int> = settings.lowBatteryPercent.state
+    fun setLowBatteryAlert(on: Boolean) = settings.lowBatteryAlert.set(on)
+    fun setLowBatteryPercent(p: Int) = settings.lowBatteryPercent.set(p.coerceIn(5, 50))
+    fun forgetBattery(key: String) = batteryStore.forget(key)
+    fun clearBatteryHistory() = batteryStore.clear()
+    /** Reads the batteries of connected paired devices now. */
+    fun refreshBatteries() { pairedManager.open(); pairedManager.refresh() }
+
+    // Earbuds (AirPods / Beats)
+    val earbuds: StateFlow<EarbudsReading?> = EarbudsMonitor.reading
+    val earbudsConnected: StateFlow<String?> = EarbudsMonitor.connectedName
+    val earbudsBackgroundScan: StateFlow<Boolean> = EarbudsMonitor.backgroundScan
+    val earbudsPopup: StateFlow<Boolean> = settings.earbudsPopup.state
+    val earDetection: StateFlow<Boolean> = settings.earDetection.state
+    fun setEarbudsPopup(on: Boolean) = settings.earbudsPopup.set(on)
+    fun setEarDetection(on: Boolean) {
+        settings.earDetection.set(on)
+        if (on && EarbudsMonitor.connectedName.value != null) EarbudsMonitor.startBackgroundScan()
+    }
+    /** Looks for earbuds now, even if none are connected (to check their batteries in the case). */
+    fun startEarbudsScan(): Boolean = EarbudsMonitor.startBackgroundScan()
+    fun stopEarbudsScan() { if (EarbudsMonitor.connectedName.value == null) EarbudsMonitor.stopBackgroundScan() }
+
     // My trackers
     fun claimTracker(address: String, nickname: String, type: TrackerType) {
         ScanManager.claimTracker(address, nickname, type)
@@ -437,6 +537,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // Every battery level the device manager reads goes into the battery history.
+        viewModelScope.launch {
+            pairedManager.devices.collect { list ->
+                list.filter { it.connected }.forEach { batteryStore.recordDevice(it.address, it.name, it.batteryPercent) }
+            }
+        }
         // At most one automatic check a day, and only if the user opted in.
         if (updater != null && settings.updatesEnabled.value &&
             System.currentTimeMillis() - settings.lastUpdateCheckMs > 24 * 60 * 60_000L

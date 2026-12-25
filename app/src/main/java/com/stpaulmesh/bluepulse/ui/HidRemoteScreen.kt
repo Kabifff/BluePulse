@@ -56,6 +56,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.data.PairedDeviceInfo
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.stpaulmesh.bluepulse.hid.KeyboardLayout
 import com.stpaulmesh.bluepulse.hid.HidDeviceController
 import com.stpaulmesh.bluepulse.hid.HidReports
 import com.stpaulmesh.bluepulse.hid.HidStatus
@@ -68,6 +76,8 @@ fun HidRemoteScreen(
     status: HidStatus,
     controller: HidDeviceController,
     pairedDevices: List<PairedDeviceInfo>,
+    layout: KeyboardLayout,
+    onLayoutChange: (KeyboardLayout) -> Unit,
     onMakeDiscoverable: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -75,6 +85,8 @@ fun HidRemoteScreen(
         controller.start()
         onDispose { controller.stop() }
     }
+    LaunchedEffect(layout) { controller.layout = layout }
+    val jiggling by controller.jiggling.collectAsStateWithLifecycle()
     var mode by remember { mutableIntStateOf(0) }
     val modes = listOf("Touchpad", "Keyboard", "Media", "Slides")
 
@@ -106,7 +118,29 @@ fun HidRemoteScreen(
                     )
                     status.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (status.connected) {
-                        OutlinedButton(onClick = controller::disconnect, modifier = Modifier.padding(top = 6.dp)) { Text("Disconnect") }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                            OutlinedButton(onClick = controller::disconnect) { Text("Disconnect") }
+                            Spacer(Modifier.weight(1f))
+                            var menu by remember { mutableStateOf(false) }
+                            Box {
+                                TextButton(onClick = { menu = true }) { Text(layout.label) }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    KeyboardLayout.entries.forEach { l ->
+                                        DropdownMenuItem(text = { Text(l.label) }, onClick = { onLayoutChange(l); menu = false })
+                                    }
+                                }
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Mouse jiggle", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Nudges the pointer every 30 s so the computer doesn't lock. Keep this screen open.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            Switch(checked = jiggling, onCheckedChange = { controller.setJiggle(it) })
+                        }
                     }
                 }
             }

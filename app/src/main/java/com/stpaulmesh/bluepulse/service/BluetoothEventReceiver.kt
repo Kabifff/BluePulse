@@ -21,6 +21,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import com.stpaulmesh.bluepulse.BluePulseApp
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
+import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.data.LocationHelper
 
 /**
@@ -50,6 +51,16 @@ class BluetoothEventReceiver : BroadcastReceiver() {
             ConnectionEvent(address, name, connected, System.currentTimeMillis(), where?.lat, where?.lon)
         )
 
+        // AirPods / Beats: battery popup and ear detection run while they're connected.
+        if (connected) EarbudsMonitor.onAudioDeviceConnected(name) else EarbudsMonitor.onAudioDeviceDisconnected(name)
+        // Battery: headsets report their level a few seconds after connecting.
+        if (connected) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                val level = runCatching { device.javaClass.getMethod("getBatteryLevel").invoke(device) as? Int }.getOrNull()
+                app.batteryHistory.recordDevice(address, name, level?.takeIf { it in 0..100 })
+            }, BATTERY_READ_DELAY_MS)
+        }
+
         val rule = app.settings.audioRule(address) ?: return
         if (!connected) return
         // Android restores its own remembered volume a moment after the audio profile connects,
@@ -75,5 +86,6 @@ class BluetoothEventReceiver : BroadcastReceiver() {
 
     private companion object {
         const val APPLY_DELAY_MS = 3_000L
+        const val BATTERY_READ_DELAY_MS = 6_000L
     }
 }

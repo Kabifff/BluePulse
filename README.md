@@ -108,16 +108,26 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | Connect / disconnect audio, unpair (where the phone allows it) | ✓ | |
 | Per-device media volume and "press play" when a device connects, even with the app closed | ✓ | |
 | Connection history: when each device connected or dropped, and where it last disconnected | ✓ | |
+| AirPods and Beats: each earbud's and the case's battery, charging and in-ear state, in a popup when they connect (even with the app closed) | ✓ | |
+| Ear detection: pause when you take an earbud out, resume when it goes back in | ✓ | |
+| Battery history of paired devices and AirPods, with drain rate, time left, charges and a low-battery alert | ✓ | |
+| Auto-connect audio in your order of preference, with a wait per device, retries, and a Quick Settings tile | ✓ | |
 
 ### Tools (Android)
 
 | | Android | Windows |
 |---|:-:|:-:|
 | Phone as Bluetooth keyboard, touchpad, media remote and slide clicker (Android 9+) | ✓ | |
+| Remote types correctly on US, UK, German, French, Spanish and Italian keyboard layouts | ✓ | |
+| Mouse jiggle keeps the connected computer awake | ✓ | |
+| Media-keys home-screen widget: controls the connected computer, or the phone | ✓ | |
+| Long-term scan log (opt-in): every device per minute, kept 1, 7 or 30 days, charts per device, JSON export | ✓ | |
 | Send any file over Bluetooth; share Blue Pulse's installer over Bluetooth | ✓ | |
 | Make the phone discoverable | ✓ | |
 | Bluetooth chip info: Bluetooth 5 PHYs, extended advertising, LE Audio / Auracast, estimated version | ✓ | |
 | Quick Settings tile to start or stop monitoring | ✓ | |
+
+Some things these apps do aren't possible here. Since Android 13, apps can't turn Bluetooth off, so there is no "turn Bluetooth off when nothing's connected". Ear detection reads AirPods' own Bluetooth broadcasts; that format comes from open-source research, not from Apple, so it may be wrong for some models. Auto-connect on Bluetooth-on only works while Blue Pulse is running, because Android doesn't tell closed apps. The tile and the Connect button work any time.
 
 See [docs/BLUETOOTH_APP_RESEARCH.md](docs/BLUETOOTH_APP_RESEARCH.md) for the 50 apps these features came from.
 

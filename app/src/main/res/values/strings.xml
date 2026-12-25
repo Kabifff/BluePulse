@@ -3,5 +3,8 @@
     <string name="app_name">Blue Pulse</string>
     <string name="widget_name">Blue Pulse Monitor</string>
     <string name="tile_label">Blue Pulse scan</string>
+    <string name="media_widget_name">Blue Pulse media keys</string>
+    <string name="media_widget_description">Play, pause, skip and volume for your phone, or for the computer the Bluetooth remote is connected to.</string>
+    <string name="tile_connect_label">Connect audio</string>
     <string name="widget_description">Shows the latest 2.4 GHz spectrum health from Blue Pulse.</string>
 </resources>

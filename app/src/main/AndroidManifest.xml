@@ -73,6 +73,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- AirPods / Beats messages from the background scan that runs while they're connected. -->
+        <receiver
+            android:name=".service.EarbudsScanReceiver"
+            android:exported="false" />
+
         <!-- Stop button on the "here's your phone" notification (a key finder's button rings the phone). -->
         <receiver
             android:name=".service.PhoneRingerStopReceiver"
@@ -92,6 +97,17 @@
                 android:value="true" />
         </service>
 
+        <service
+            android:name=".service.AutoConnectTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_pulse"
+            android:label="@string/tile_connect_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".widget.BluePulseWidgetReceiver"
             android:exported="true"
@@ -102,6 +118,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/bluepulse_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MediaControlWidgetReceiver"
+            android:exported="true"
+            android:label="@string/media_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/media_widget_info" />
         </receiver>
 
         <provider

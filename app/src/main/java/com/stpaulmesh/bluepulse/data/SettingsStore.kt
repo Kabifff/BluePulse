@@ -297,6 +297,73 @@ class SettingsStore(context: Context) {
         }
     }.getOrDefault(emptyMap())
 
+    /** A saved on/off setting that the UI can watch. */
+    inner class BoolPref(private val key: String, default: Boolean) {
+        private val flow = MutableStateFlow(prefs.getBoolean(key, default))
+        val state: StateFlow<Boolean> = flow
+        val value: Boolean get() = flow.value
+        fun set(v: Boolean) {
+            prefs.edit().putBoolean(key, v).apply()
+            flow.value = v
+        }
+    }
+
+    /** A saved number setting that the UI can watch. */
+    inner class IntPref(private val key: String, default: Int) {
+        private val flow = MutableStateFlow(prefs.getInt(key, default))
+        val state: StateFlow<Int> = flow
+        val value: Int get() = flow.value
+        fun set(v: Int) {
+            prefs.edit().putInt(key, v).apply()
+            flow.value = v
+        }
+    }
+
+    /** A saved ordered list of strings (like Bluetooth addresses) that the UI can watch. */
+    inner class StringListPref(private val key: String) {
+        private val flow = MutableStateFlow(prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() })
+        val state: StateFlow<List<String>> = flow
+        val value: List<String> get() = flow.value
+        fun set(v: List<String>) {
+            val clean = v.map { it.trim() }.filter { it.isNotEmpty() && ',' !in it }.distinct()
+            prefs.edit().putString(key, clean.joinToString(",")).apply()
+            flow.value = clean
+        }
+    }
+
+    // Scan log
+    /** Keep a long-term, per-minute log of every device heard while scanning. */
+    val scanLogEnabled = BoolPref("scan_log_enabled", false)
+    /** Days the scan log keeps: 1, 7 or 30. */
+    val scanLogDays = IntPref("scan_log_days", 7)
+
+    // Bluetooth remote
+    /** Keyboard layout of the computer the remote types on (a [com.stpaulmesh.bluepulse.hid.KeyboardLayout] name). */
+    val hidLayout = StringListPref("hid_layout")
+
+    // Auto-connect
+    /** Audio devices to connect, most wanted first. */
+    val autoConnectOrder = StringListPref("auto_connect_order")
+    /** Seconds to wait for each device before trying the next. */
+    val autoConnectWaitSec = IntPref("auto_connect_wait", 8)
+    /** Rounds through the list before giving up. */
+    val autoConnectRounds = IntPref("auto_connect_rounds", 2)
+    /** Switch to a device higher on the list even when a lower one is already connected. */
+    val autoConnectPreferHigher = BoolPref("auto_connect_prefer_higher", false)
+    /** Run when Bluetooth is turned on (while Blue Pulse is running in the background). */
+    val autoConnectOnBluetoothOn = BoolPref("auto_connect_on_bt_on", true)
+
+    // Earbuds (AirPods / Beats)
+    /** Show a notification with each earbud's and the case's battery when they connect. */
+    val earbudsPopup = BoolPref("earbuds_popup", true)
+    /** Pause media when an earbud comes out of an ear, and resume when it goes back. */
+    val earDetection = BoolPref("ear_detection", false)
+
+    // Battery history
+    /** Warn once when a Bluetooth device's battery drops below [lowBatteryPercent]. */
+    val lowBatteryAlert = BoolPref("low_battery_alert", true)
+    val lowBatteryPercent = IntPref("low_battery_percent", 20)
+
     companion object {
         const val MACRO_COUNT = 6
         private const val KEY_ALERT_LEFT = "alert_left_behind"
