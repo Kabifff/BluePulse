@@ -51,7 +51,7 @@ echo.
 echo ========================================================
 echo Build Complete!
 echo  Installed app : dist\BluePulse\BluePulse.exe
-echo  Installer     : dist\BluePulse-Setup-1.5.0.exe
+echo  Installer     : dist\BluePulse-Setup-1.5.1.exe
 echo  Portable EXE  : dist\BluePulse-Portable.exe
 echo Portable keeps config and CSV logs in BluePulse_Data\
 echo next to the EXE, so it runs cleanly off a USB drive.
