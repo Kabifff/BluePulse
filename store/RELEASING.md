@@ -7,7 +7,9 @@
    `bluepulse_windows/installer/bluepulse.nsi`.
 2. Add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (500 characters at most),
    which F-Droid shows as "What's new".
-3. Merge to `main`. The Release workflow sees the new version, tags the commit `v<versionName>`,
+3. Add the new version to `store/fdroid/com.stpaulmesh.bluepulse.yml` (a `Builds` entry, and
+   `CurrentVersion` / `CurrentVersionCode`).
+4. Merge to `main`. The Release workflow sees the new version, tags the commit `v<versionName>`,
    builds the APK and the Windows files, and publishes them on the Releases page.
 
 The app has two flavors. `github` is the APK on the Releases page, with the opt-in in-app
@@ -23,7 +25,7 @@ from GitHub, or the other way round, because the signing keys differ.
 
 Files:
 - `fdroid/com.stpaulmesh.bluepulse.yml`: the build recipe. It builds `v1.1.1`, the first version
-  made for F-Droid, `v1.2.0`, `v1.3.0` (the first with flavors) and `v1.4.0`; those tags must exist first (the Release
+  made for F-Droid, `v1.2.0`, `v1.3.0` (the first with flavors), `v1.4.0` and `v1.5.0`; those tags must exist first (the Release
   workflow makes them when each version is merged).
 - `fastlane/metadata/android/en-US/`: store text, icon and screenshots. F-Droid reads them from the
   repo. The screenshots are the real screens drawn with made-up devices; after changing a screen,

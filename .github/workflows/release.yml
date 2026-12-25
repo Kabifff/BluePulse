@@ -26,6 +26,13 @@ jobs:
         run: |
           version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Couldn't read the version from app/build.gradle.kts"; exit 1; }
+          # The Windows app and its installer must carry the same version (store/RELEASING.md, step 1).
+          win=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' bluepulse_windows/bluepulse_desktop.py)
+          nsi=$(sed -n 's/^ *!define VERSION "\(.*\)"/\1/p' bluepulse_windows/installer/bluepulse.nsi)
+          if [ "$win" != "$version" ] || [ "$nsi" != "$version" ]; then
+            echo "::error::Android is $version but the Windows app is ${win:-?} and its installer ${nsi:-?}. Set APP_VERSION in bluepulse_windows/bluepulse_desktop.py and VERSION in bluepulse_windows/installer/bluepulse.nsi to $version."
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             echo "v$version is already released."
