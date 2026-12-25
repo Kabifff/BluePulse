@@ -20,10 +20,12 @@ import androidx.annotation.RequiresApi
 import com.stpaulmesh.bluepulse.data.ScanManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -55,6 +57,14 @@ class HidDeviceController(private val context: Context) {
     private val _status = MutableStateFlow(HidStatus())
     val status: StateFlow<HidStatus> = _status
 
+    /** The computer's keyboard layout, so typed text comes out right. */
+    @Volatile var layout: KeyboardLayout = KeyboardLayout.US
+
+    private var jiggleJob: Job? = null
+    private val _jiggling = MutableStateFlow(false)
+    /** Mouse jiggle: nudges the pointer now and then so the computer doesn't lock or sleep. */
+    val jiggling: StateFlow<Boolean> = _jiggling
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
@@ -64,6 +74,7 @@ class HidDeviceController(private val context: Context) {
         if (hid != null) return
         val adapter = ScanManager.bluetoothAdapter ?: return
         wanted = true
+        active = this
         val ok = runCatching {
             adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
                 override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
@@ -153,6 +164,8 @@ class HidDeviceController(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun stop() {
         wanted = false
+        setJiggle(false)
+        if (active === this) active = null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val proxy = hid ?: return
         host?.let { runCatching { proxy.disconnect(it) } }
@@ -171,13 +184,14 @@ class HidDeviceController(private val context: Context) {
         return runCatching { proxy.sendReport(device, id, data) }.getOrDefault(false)
     }
 
-    /** Types [text] on the connected host, US keyboard layout. Characters with no key are skipped. */
+    /** Types [text] on the connected host in its [layout]. Characters with no key are skipped. */
     fun typeText(text: String) {
+        val keys = layout
         scope.launch {
             sendLock.withLock {
                 text.forEach { ch ->
-                    val (code, shift) = HidReports.keyFor(ch) ?: return@forEach
-                    send(HidReports.ID_KEYBOARD, HidReports.keyboardReport(code, if (shift) HidReports.MOD_SHIFT else 0))
+                    val key = keys.keyFor(ch) ?: return@forEach
+                    send(HidReports.ID_KEYBOARD, HidReports.keyboardReport(key.code, key.modifiers))
                     delay(KEY_DELAY_MS)
                     send(HidReports.ID_KEYBOARD, HidReports.KEYBOARD_RELEASE)
                     delay(KEY_DELAY_MS)
@@ -225,7 +239,34 @@ class HidDeviceController(private val context: Context) {
         }
     }
 
-    private companion object {
-        const val KEY_DELAY_MS = 12L
+    /**
+     * Mouse jiggle: every [everySec] seconds, moves the pointer a few pixels and straight back,
+     * which keeps the computer awake without getting in the way.
+     */
+    fun setJiggle(on: Boolean, everySec: Int = 30) {
+        jiggleJob?.cancel()
+        jiggleJob = null
+        _jiggling.value = on
+        if (!on) return
+        jiggleJob = scope.launch {
+            while (isActive) {
+                delay(everySec.coerceIn(5, 600) * 1_000L)
+                if (!_status.value.connected) continue
+                sendLock.withLock {
+                    send(HidReports.ID_MOUSE, HidReports.mouseReport(0, JIGGLE_PX, 0))
+                    delay(KEY_DELAY_MS * 4)
+                    send(HidReports.ID_MOUSE, HidReports.mouseReport(0, -JIGGLE_PX, 0))
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val KEY_DELAY_MS = 12L
+        private const val JIGGLE_PX = 4
+
+        /** The remote that's running, if any, so the media widget can send keys through it. */
+        @Volatile var active: HidDeviceController? = null
+            private set
     }
 }

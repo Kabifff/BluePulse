@@ -354,11 +354,14 @@ fun BluePulseRoot(
         route == "hid" -> {
             val status by viewModel.hid.status.collectAsStateWithLifecycle()
             val paired by viewModel.pairedDevices.collectAsStateWithLifecycle()
+            val layout by viewModel.hidLayout.collectAsStateWithLifecycle()
             BackHandler { route = "tools" }
             HidRemoteScreen(
                 status = status,
                 controller = viewModel.hid,
                 pairedDevices = paired,
+                layout = layout,
+                onLayoutChange = viewModel::setHidLayout,
                 onMakeDiscoverable = onMakeDiscoverable,
                 onBack = { route = "tools" }
             )

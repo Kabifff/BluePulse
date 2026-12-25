@@ -61,6 +61,7 @@ import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerType
 import com.stpaulmesh.bluepulse.export.ScanDataCsvExporter
 import com.stpaulmesh.bluepulse.hid.HidDeviceController
+import com.stpaulmesh.bluepulse.hid.KeyboardLayout
 import com.stpaulmesh.bluepulse.service.BleBackgroundService
 import com.stpaulmesh.bluepulse.tile.TileAccess
 import com.stpaulmesh.bluepulse.tile.TileAccessProvider
@@ -352,6 +353,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val openScreenRequest: StateFlow<String?> = _openScreen
     fun openScreen(screen: String) { _openScreen.value = screen }
     fun consumeOpenScreen() { _openScreen.value = null }
+
+    // Bluetooth remote
+    val hidLayout: StateFlow<KeyboardLayout> = settings.hidLayout.state
+        .map { KeyboardLayout.fromName(it.firstOrNull()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, KeyboardLayout.fromName(settings.hidLayout.value.firstOrNull()))
+    fun setHidLayout(l: KeyboardLayout) = settings.hidLayout.set(listOf(l.name))
 
     // Auto-connect
     val autoConnectOrder: StateFlow<List<String>> = settings.autoConnectOrder.state

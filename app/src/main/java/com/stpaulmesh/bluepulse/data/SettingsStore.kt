@@ -331,6 +331,10 @@ class SettingsStore(context: Context) {
         }
     }
 
+    // Bluetooth remote
+    /** Keyboard layout of the computer the remote types on (a [com.stpaulmesh.bluepulse.hid.KeyboardLayout] name). */
+    val hidLayout = StringListPref("hid_layout")
+
     // Auto-connect
     /** Audio devices to connect, most wanted first. */
     val autoConnectOrder = StringListPref("auto_connect_order")
