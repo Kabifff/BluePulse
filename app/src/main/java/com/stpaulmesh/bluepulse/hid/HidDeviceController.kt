@@ -265,7 +265,11 @@ class HidDeviceController(private val context: Context) {
         private const val KEY_DELAY_MS = 12L
         private const val JIGGLE_PX = 4
 
-        /** The remote that's running, if any, so the media widget can send keys through it. */
+        /**
+         * The remote that's running, if any, so the media widget can send keys through it.
+         * It holds only the Application context, and [stop] clears it.
+         */
+        @SuppressLint("StaticFieldLeak")
         @Volatile var active: HidDeviceController? = null
             private set
     }

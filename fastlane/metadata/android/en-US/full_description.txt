@@ -13,18 +13,18 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <ul>
 <li>Live Bluetooth LE scan with signal strength, distance, first and last seen, and classic Bluetooth discovery</li>
 <li>Spectrum health rating (low, medium, high, severe) with advice</li>
-<li>Filters, sorting, maker names from Bluetooth company IDs and names for standard services</li>
+<li>Filters, sorting, maker names and standard service names</li>
 <li>Packet decoder and beacon decoding: iBeacon, AltBeacon, Eddystone UID, URL and TLM</li>
-<li>CSV export, background monitoring and a home screen widget</li>
+<li>CSV export, background monitoring, widgets, and an optional scan log with charts and JSON export</li>
 </ul>
 
 <b>Interference</b>
 <ul>
-<li>Ranked list of what's disturbing Bluetooth: nearby Wi-Fi networks, your own Wi-Fi connection, busy Bluetooth devices and crowds</li>
+<li>Ranked list of what's disturbing Bluetooth: Wi-Fi networks, busy devices and crowds</li>
 <li>Map of the 2.4 GHz band, with the quietest Wi-Fi channel for your router</li>
-<li>Step-by-step fixes for each source, with buttons for Wi-Fi settings and your router's settings page</li>
+<li>Step-by-step fixes, with buttons for Wi-Fi settings and your router's page</li>
 <li>Find any source with the direction pointer, Wi-Fi routers included</li>
-<li>Spots reception drops caused by things no scan can see, like microwave ovens and USB 3 gear, and a reception meter to hunt them down</li>
+<li>Spots drops from things no scan can see, like microwaves and USB 3 gear</li>
 </ul>
 
 <b>Trackers</b>
@@ -40,7 +40,7 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 
 <b>Connecting</b>
 <ul>
-<li>GATT services, characteristics and descriptors with readable names; read, write, notifications and indications</li>
+<li>GATT services and characteristics with readable names; read, write, notify</li>
 <li>Decoded values: battery, heart rate, temperature, humidity, pressure, device information and more</li>
 <li>Serial terminal and plotter for Nordic UART, HM-10 and Microchip UART devices</li>
 <li>Pairing and automatic reconnecting</li>
@@ -48,12 +48,14 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 
 <b>Tools</b>
 <ul>
-<li>Paired device manager: connect or disconnect audio, battery level, audio codec, unpair</li>
-<li>Connection history, and per-device media volume and "press play" when a device connects</li>
+<li>AirPods and Beats: each earbud's and the case's battery in a popup, pause when you take one out</li>
+<li>Battery history of your headsets and watches, with a low-battery alert</li>
+<li>Paired devices: audio connect, codec, unpair; auto-connect in your order of preference</li>
+<li>Connection history, per-device volume and "press play" on connect</li>
 <li>Left-behind alert, with safe places like home and work</li>
 <li>Classic Bluetooth serial (SPP) terminal with macros, hex view and repeat</li>
-<li>Use the phone as a Bluetooth keyboard, mouse and media remote</li>
-<li>Bluetooth adapter details, a Quick Settings tile, and sending files over Bluetooth</li>
+<li>Phone as a Bluetooth keyboard (6 layouts), mouse with jiggle, and media remote</li>
+<li>Adapter details, Quick Settings tiles, sending files</li>
 </ul>
 
 <b>Broadcasting</b>
