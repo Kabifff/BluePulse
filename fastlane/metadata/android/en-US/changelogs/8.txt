@@ -1,1 +1,1 @@
-Blue Pulse 1.5.1: the GitHub version's update check now says when a release only has a test build for Android. No other changes.
+Blue Pulse 1.5.1: bug fixes. Other people's AirPods nearby are no longer saved in your battery history. Your data stays out of Google backups, so a cloud restore no longer brings back favorites and settings. Large scan logs export without running out of memory. Fixes for Quick Settings tiles, auto-connect, the terminal and beacons. The GitHub version's update check says when a release only has a test build for Android.
