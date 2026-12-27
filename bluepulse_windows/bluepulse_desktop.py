@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover - non-Windows dev machines
     winsound = None
 
 APP_NAME = "Blue Pulse"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 
 try:  # Written by the build script: "installed" or "portable"
     from bluepulse_flavor import FLAVOR

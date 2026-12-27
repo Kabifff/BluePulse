@@ -25,6 +25,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -56,7 +57,6 @@ class GithubAppUpdater(context: Context) : AppUpdater {
             runCatching { fetchLatest() }.fold(
                 onSuccess = { release ->
                     when {
-                        release == null -> UpdateState.Failed("The latest release has no Android APK attached.")
                         VersionCompare.isNewer(release.version, BuildConfig.VERSION_NAME) -> UpdateState.Available(release)
                         else -> UpdateState.UpToDate(BuildConfig.VERSION_NAME)
                     }
@@ -66,9 +66,9 @@ class GithubAppUpdater(context: Context) : AppUpdater {
         }
     }
 
-    private fun fetchLatest(): ReleaseInfo? {
+    private fun fetchLatest(): ReleaseInfo {
         val json = JSONObject(httpGetText("https://api.github.com/repos/${BuildConfig.UPDATE_REPO}/releases/latest"))
-        val assets = json.optJSONArray("assets") ?: return null
+        val assets = json.optJSONArray("assets") ?: JSONArray()
         val list = (0 until assets.length()).map { assets.getJSONObject(it) }
         // CI's "-test" / debug APKs are signed with a throwaway key, so they could never install
         // over a release; skip them. Prefer the plain APK over a store-flavored one.
@@ -77,7 +77,7 @@ class GithubAppUpdater(context: Context) : AppUpdater {
             n.endsWith(".apk") && "-test" !in n && "debug" !in n
         }
             .sortedBy { a -> if ("store" in a.optString("name").lowercase()) 1 else 0 }
-            .firstOrNull() ?: return null
+            .firstOrNull() ?: throw NoApkException(noApkMessage(list.map { it.optString("name") }))
         val apkName = apk.getString("name")
         val sha256 = list.firstOrNull { it.optString("name").equals("$apkName.sha256", ignoreCase = true) }
             ?.let { parseChecksum(httpGetText(it.getString("browser_download_url")), apkName) }
@@ -321,14 +321,23 @@ class GithubAppUpdater(context: Context) : AppUpdater {
     }
 
     private fun friendly(t: Throwable, prefix: String): String = when (t) {
+        is NoApkException -> t.message.orEmpty()
         is SecurityException -> t.message ?: "$prefix: the file failed a safety check."
         is java.net.UnknownHostException -> "$prefix: no internet connection."
         is java.net.SocketTimeoutException -> "$prefix: the server took too long."
         else -> t.message?.let { "$prefix: $it" } ?: "$prefix."
     }
 
+    private class NoApkException(message: String) : Exception(message)
+
     companion object {
         private const val MAX_APK_BYTES = 150L * 1024 * 1024
+
+        /** Says why a release whose files are [assetNames] has no APK the updater can use. */
+        fun noApkMessage(assetNames: List<String>): String =
+            if (assetNames.any { it.endsWith(".apk", ignoreCase = true) })
+                "The latest release only has a test build for Android, which can't be installed as an update."
+            else "The latest release has no Android APK attached."
 
         /** Finds the SHA-256 for [apkName] in a ".sha256" file or a SHA256SUMS list. */
         fun parseChecksum(text: String, apkName: String): String? {
