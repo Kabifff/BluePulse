@@ -19,7 +19,6 @@ object HidReports {
     const val ID_MOUSE = 2
     const val ID_CONSUMER = 3
 
-    const val MOD_SHIFT: Int = 0x02
 
     // Consumer-page usages
     const val PLAY_PAUSE = 0xCD
@@ -62,26 +61,6 @@ object HidReports {
         0x15, 0x00, 0x26, 0xFF, 0x03, 0x19, 0x00, 0x2A, 0xFF, 0x03, 0x75, 0x10, 0x95, 0x01, 0x81, 0x00,
         0xC0
     ).map { it.toByte() }.toByteArray()
-
-    private const val UNSHIFTED = "abcdefghijklmnopqrstuvwxyz1234567890"
-    private const val SHIFTED_DIGITS = "!@#$%^&*()"
-    private val PUNCT = mapOf(
-        ' ' to (0x2C to false), '\n' to (KEY_ENTER to false), '\t' to (KEY_TAB to false),
-        '-' to (0x2D to false), '_' to (0x2D to true), '=' to (0x2E to false), '+' to (0x2E to true),
-        '[' to (0x2F to false), '{' to (0x2F to true), ']' to (0x30 to false), '}' to (0x30 to true),
-        '\\' to (0x31 to false), '|' to (0x31 to true), ';' to (0x33 to false), ':' to (0x33 to true),
-        '\'' to (0x34 to false), '"' to (0x34 to true), '`' to (0x35 to false), '~' to (0x35 to true),
-        ',' to (0x36 to false), '<' to (0x36 to true), '.' to (0x37 to false), '>' to (0x37 to true),
-        '/' to (0x38 to false), '?' to (0x38 to true)
-    )
-
-    /** US-layout key code and whether Shift is needed, or null for characters a keyboard can't type. */
-    fun keyFor(ch: Char): Pair<Int, Boolean>? {
-        UNSHIFTED.indexOf(ch).takeIf { it >= 0 }?.let { return (0x04 + it) to false }
-        if (ch in 'A'..'Z') return (0x04 + (ch - 'A')) to true
-        SHIFTED_DIGITS.indexOf(ch).takeIf { it >= 0 }?.let { return (0x1E + it) to true }
-        return PUNCT[ch]
-    }
 
     fun keyboardReport(keyCode: Int, modifiers: Int = 0): ByteArray =
         byteArrayOf(modifiers.toByte(), 0, keyCode.toByte(), 0, 0, 0, 0, 0)

@@ -11,16 +11,13 @@ package com.stpaulmesh.bluepulse.service
 
 import android.os.Build
 import android.service.quicksettings.Tile
-import android.service.quicksettings.TileService
 import com.stpaulmesh.bluepulse.BluePulseApp
 import com.stpaulmesh.bluepulse.data.AutoConnector
+import kotlinx.coroutines.flow.combine
 
 /** Quick Settings tile: connect your preferred headphones or speaker in one tap. */
-class AutoConnectTileService : TileService() {
-    override fun onStartListening() {
-        super.onStartListening()
-        updateTile()
-    }
+class AutoConnectTileService : LiveTileService() {
+    override val changes = combine(AutoConnector.running, AutoConnector.status) { _, _ -> }
 
     override fun onClick() {
         super.onClick()
@@ -29,7 +26,7 @@ class AutoConnectTileService : TileService() {
         updateTile()
     }
 
-    private fun updateTile() {
+    override fun updateTile() {
         val tile = qsTile ?: return
         tile.state = if (AutoConnector.running.value) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

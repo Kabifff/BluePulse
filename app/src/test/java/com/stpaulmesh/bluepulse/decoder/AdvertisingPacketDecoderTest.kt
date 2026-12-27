@@ -80,4 +80,11 @@ class AdvertisingPacketDecoderTest {
         assertNull("0G".hexToBytesOrNull())
         assertNull("ABC".hexToBytesOrNull())
     }
+
+    @Test
+    fun hexParsingTakesOnlyHexDigits() {
+        org.junit.Assert.assertArrayEquals(byteArrayOf(0x0A, 0xFF.toByte()), "0x0a FF".hexToBytesOrNull())
+        assertEquals("0AFF", byteArrayOf(0x0A, 0xFF.toByte()).toHex())
+        listOf("", "A", "+1", "-1+2", "0G").forEach { org.junit.Assert.assertNull(it, it.hexToBytesOrNull()) }
+    }
 }

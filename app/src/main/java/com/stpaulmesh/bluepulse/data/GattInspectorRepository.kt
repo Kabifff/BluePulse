@@ -198,14 +198,11 @@ class GattInspectorRepository(private val context: Context) {
         val gatt = bluetoothGatt ?: return -1
         val d = CompletableDeferred<Int>()
         pending = PendingOp(key, d)
-        val ok = runCatching { start(gatt) }.getOrDefault(false)
-        if (!ok) {
+        try {
+            if (!runCatching { start(gatt) }.getOrDefault(false)) -1 else withTimeoutOrNull(6_000) { d.await() } ?: -2
+        } finally {
             pending = null
-            return -1
         }
-        val status = withTimeoutOrNull(6_000) { d.await() } ?: -2
-        pending = null
-        status
     }
 
     /** Hands a callback's result to the operation it belongs to. One that already timed out is ignored. */

@@ -15,18 +15,25 @@ import com.stpaulmesh.bluepulse.hid.KeyboardLayout
 import com.stpaulmesh.bluepulse.hid.KeyboardLayout.Companion.ALTGR
 import com.stpaulmesh.bluepulse.hid.KeyboardLayout.Companion.SHIFT
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class KeyboardLayoutTest {
     @Test
-    fun usMatchesTheOriginalTable() {
-        val printable = (' '..'~') + '\n' + '\t'
-        printable.forEach { ch ->
-            val old = HidReports.keyFor(ch)
-            val new = KeyboardLayout.US.keyFor(ch)
-            assertEquals("char '$ch'", old?.let { KeyStroke(it.first, if (it.second) SHIFT else 0) }, new)
-        }
+    fun usLayout() {
+        val us = KeyboardLayout.US
+        assertEquals(KeyStroke(0x04), us.keyFor('a'))
+        assertEquals(KeyStroke(0x1D), us.keyFor('z'))
+        assertEquals(KeyStroke(0x04, SHIFT), us.keyFor('A'))
+        assertEquals(KeyStroke(0x1E), us.keyFor('1'))
+        assertEquals(KeyStroke(0x27), us.keyFor('0'))
+        assertEquals(KeyStroke(0x1E, SHIFT), us.keyFor('!'))
+        assertEquals(KeyStroke(0x1F, SHIFT), us.keyFor('@'))
+        assertEquals(KeyStroke(0x2C), us.keyFor(' '))
+        assertEquals(KeyStroke(HidReports.KEY_ENTER), us.keyFor('\n'))
+        assertEquals(KeyStroke(0x38, SHIFT), us.keyFor('?'))
+        ((' '..'~') + '\n' + '\t').forEach { assertNotNull("char '$it'", us.keyFor(it)) }
     }
 
     @Test

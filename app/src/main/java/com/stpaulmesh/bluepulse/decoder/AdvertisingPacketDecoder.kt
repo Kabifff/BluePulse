@@ -89,7 +89,7 @@ class AdvertisingPacketDecoder {
                 0x16 -> {
                     if (dataLength >= 2) {
                         serviceDataUuids.add(uuid16(bytes[dataStart + 1], bytes[dataStart]))
-                        val key = "%02X%02X".format(bytes[dataStart + 1], bytes[dataStart])
+                        val key = byteArrayOf(bytes[dataStart + 1], bytes[dataStart]).toHex()
                         serviceData[key] = bytes.copyOfRange(dataStart + 2, dataStart + dataLength)
                     }
                 }
@@ -115,7 +115,7 @@ class AdvertisingPacketDecoder {
     private fun u16le(b: ByteArray, i: Int) = ((b[i + 1].toInt() and 0xFF) shl 8) or (b[i].toInt() and 0xFF)
 
     private fun uuid16(high: Byte, low: Byte): String =
-        "0000%02X%02X-0000-1000-8000-00805F9B34FB".format(high, low)
+        "0000${byteArrayOf(high, low).toHex()}-0000-1000-8000-00805F9B34FB"
 
     /** 128-bit UUIDs are sent little-endian, so reverse before formatting. */
     private fun uuid128(littleEndian: ByteArray): String = formatUuid(littleEndian.reversedArray())
@@ -127,13 +127,23 @@ fun formatUuid(bigEndian: ByteArray): String {
     return "${h.substring(0, 8)}-${h.substring(8, 12)}-${h.substring(12, 16)}-${h.substring(16, 20)}-${h.substring(20, 32)}"
 }
 
-fun ByteArray.toHex(): String = joinToString("") { "%02X".format(it) }
+private const val HEX_DIGITS = "0123456789ABCDEF"
+
+/** Every packet heard goes through this, so it doesn't use String.format, which is many times slower. */
+fun ByteArray.toHex(): String {
+    val out = CharArray(size * 2)
+    forEachIndexed { i, b ->
+        val v = b.toInt() and 0xFF
+        out[i * 2] = HEX_DIGITS[v shr 4]
+        out[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
+    }
+    return String(out)
+}
 
 /** Parses "0A FF 12" / "0aff12" style input. Returns null if it is not valid hex. */
 fun String.hexToBytesOrNull(): ByteArray? {
     val clean = filterNot { it.isWhitespace() || it == ':' || it == '-' }.removePrefix("0x")
-    if (clean.isEmpty() || clean.length % 2 != 0) return null
-    return runCatching {
-        ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
-    }.getOrNull()
+    // Checked here because toInt(16) also takes signs: "+1" would pass for a byte.
+    if (clean.isEmpty() || clean.length % 2 != 0 || clean.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return null
+    return ByteArray(clean.length / 2) { i -> clean.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 }

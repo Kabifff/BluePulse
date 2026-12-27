@@ -18,6 +18,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
+import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import com.stpaulmesh.bluepulse.domain.AppleEarbuds
 import com.stpaulmesh.bluepulse.domain.EarAction
@@ -31,9 +33,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Follows your AirPods or Beats: their batteries, charging and in-ear state. Readings come from
- * the live scan while Blue Pulse is scanning, and from a low-power background scan that Android
- * runs for Blue Pulse while the earbuds are connected (started from the Bluetooth connect
- * broadcast, so it works with the app closed).
+ * the live scan while Blue Pulse is scanning, and from a background scan that Android runs for
+ * Blue Pulse while the earbuds are connected and the battery popup or ear detection is on (started
+ * from the Bluetooth connect broadcast, so it works with the app closed).
  */
 object EarbudsMonitor {
     private lateinit var appContext: Context
@@ -51,32 +53,46 @@ object EarbudsMonitor {
     /** Name of the AirPods / Beats connected to this phone, if any. */
     val connectedName: StateFlow<String?> = _connectedName
 
-    private val _backgroundScan = MutableStateFlow(false)
-    val backgroundScan: StateFlow<Boolean> = _backgroundScan
+    /** The connected pair's address: its name can't be read any more once Bluetooth is off. */
+    private var connectedAddress: String? = null
 
-    /** Extra listeners (the battery log). */
+    /** The scan mode the background scan was started with by this process, or null when it isn't running. */
+    private var scanMode: Int? = null
+    /** Whether the Earbuds screen is open, which looks for earbuds even when none are connected. */
+    private var looking = false
+
+    /** Hears every reading of the connected pair (the battery log). */
     var onReading: ((EarbudsReading) -> Unit)? = null
 
     fun init(context: Context, settingsStore: SettingsStore) {
         appContext = context.applicationContext
         settings = settingsStore
         // The background scan can start a fresh app process, so the connection is remembered on disk.
-        _connectedName.value = prefs().getString(KEY_CONNECTED, null)
+        // It doesn't outlive a restart of the phone, which drops the link without a broadcast.
+        val p = prefs()
+        val sameBoot = p.getInt(KEY_BOOT, -1) == bootCount()
+        _connectedName.value = if (sameBoot) p.getString(KEY_NAME, null) else null
+        connectedAddress = if (sameBoot) p.getString(KEY_ADDRESS, null) else null
     }
 
     private fun prefs() = appContext.getSharedPreferences("bluepulse_earbuds", Context.MODE_PRIVATE)
 
-    private fun setConnected(name: String?) {
+    private fun bootCount(): Int = Settings.Global.getInt(appContext.contentResolver, Settings.Global.BOOT_COUNT, 0)
+
+    private fun setConnected(address: String?, name: String?) {
+        connectedAddress = address
         _connectedName.value = name
-        prefs().edit().putString(KEY_CONNECTED, name).apply()
+        prefs().edit().putString(KEY_ADDRESS, address).putString(KEY_NAME, name).putInt(KEY_BOOT, bootCount()).apply()
     }
 
-    private const val KEY_CONNECTED = "connected_name"
+    private const val KEY_NAME = "connected_name"
+    private const val KEY_ADDRESS = "connected_address"
+    private const val KEY_BOOT = "boot_count"
 
     /** Names Apple and Beats audio products use; anything else isn't worth a background scan. */
     fun looksLikeAppleAudio(name: String?): Boolean {
         val n = name?.lowercase() ?: return false
-        return listOf("airpods", "beats", "powerbeats").any { it in n }
+        return "airpods" in n || "beats" in n
     }
 
     /** Called with Apple manufacturer data from any scan. */
@@ -86,65 +102,94 @@ object EarbudsMonitor {
         val r = AppleEarbuds.decode(appleData, rssi, timeMs) ?: return
         if (!selector.offer(r)) return
         _reading.value = r
-        onReading?.invoke(r)
 
-        if (_connectedName.value != null && settings.earbudsPopup.value && !r.sameValuesAs(lastShown)) {
+        // Without a connected pair this may well be a stranger's: only show it on the Earbuds screen.
+        val name = _connectedName.value ?: return
+        onReading?.invoke(r)
+        if (settings.earbudsPopup.value && !r.sameValuesAs(lastShown)) {
             lastShown = r
-            EarbudsNotifier.show(appContext, r, _connectedName.value)
+            EarbudsNotifier.show(appContext, r, name)
         }
-        if (settings.earDetection.value && _connectedName.value != null && !r.isHeadphones) {
+        if (settings.earDetection.value && !r.isHeadphones) {
             val audio = appContext.getSystemService(AudioManager::class.java) ?: return
             when (detector.update(r.inEarCount, timeMs, audio.isMusicActive)) {
-                EarAction.PAUSE -> pressMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PAUSE)
-                EarAction.RESUME -> pressMediaKey(audio, KeyEvent.KEYCODE_MEDIA_PLAY)
+                EarAction.PAUSE -> audio.pressMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                EarAction.RESUME -> audio.pressMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
                 EarAction.NONE -> Unit
             }
         }
     }
 
-    private fun pressMediaKey(audio: AudioManager, code: Int) {
-        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
-        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
-    }
-
-    /** From the Bluetooth connect/disconnect broadcast. */
-    fun onAudioDeviceConnected(name: String?) {
+    /** From the Bluetooth connect broadcast. */
+    @Synchronized
+    fun onAudioDeviceConnected(address: String, name: String?) {
         if (!::appContext.isInitialized || !looksLikeAppleAudio(name)) return
-        setConnected(name)
-        detector.reset()
-        lastShown = null
-        if (settings.earbudsPopup.value || settings.earDetection.value) startBackgroundScan()
+        setConnected(address, name)
+        forgetReading() // it may be of someone else's pair
+        scanMode = null // Android drops scans when Bluetooth goes off, so start afresh
+        updateBackgroundScan()
     }
 
-    fun onAudioDeviceDisconnected(name: String?) {
-        if (!::appContext.isInitialized || !looksLikeAppleAudio(name) || name != _connectedName.value) return
-        setConnected(null)
-        detector.reset()
-        stopBackgroundScan()
+    /** From the Bluetooth disconnect broadcast. */
+    @Synchronized
+    fun onAudioDeviceDisconnected(address: String) {
+        if (!::appContext.isInitialized || address != connectedAddress) return
+        setConnected(null, null)
+        forgetReading()
+        updateBackgroundScan()
         EarbudsNotifier.cancel(appContext)
     }
 
-    /** The background scan Android keeps running for us, filtered to AirPods/Beats messages. */
+    private fun forgetReading() {
+        _reading.value = null
+        selector.clear()
+        detector.reset()
+        lastShown = null
+    }
+
+    /** The Earbuds screen opened or closed. */
+    @Synchronized
+    fun setLooking(on: Boolean) {
+        looking = on
+        updateBackgroundScan()
+    }
+
+    /** Called for each batch from the background scan, which can be left over from a process that was killed. */
+    @Synchronized
+    fun onBackgroundResults() {
+        if (::appContext.isInitialized && scanMode == null) updateBackgroundScan()
+    }
+
+    /**
+     * Starts, stops or changes the background scan Android keeps running for us (filtered to
+     * AirPods/Beats messages) to match what's needed now. Call it when a setting changes.
+     */
     @SuppressLint("MissingPermission")
     @Synchronized
-    fun startBackgroundScan(): Boolean {
-        val scanner = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner ?: return false
+    fun updateBackgroundScan() {
+        val connected = connectedAddress != null
+        val wanted = when {
+            looking || (connected && settings.earDetection.value) -> ScanSettings.SCAN_MODE_LOW_LATENCY
+            connected && settings.earbudsPopup.value -> ScanSettings.SCAN_MODE_LOW_POWER
+            else -> null
+        }
+        if (wanted != null && wanted == scanMode) return
+        scanMode = null
+        val scanner = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
+        runCatching { scanner?.stopScan(scanIntent()) }
+        if (wanted == null) {
+            forgetReading()
+            return
+        }
+        if (scanner == null) return
         val filter = ScanFilter.Builder()
             .setManufacturerData(AppleEarbuds.APPLE_COMPANY_ID, byteArrayOf(0x07), byteArrayOf(0xFF.toByte()))
             .build()
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        val ok = runCatching { scanner.startScan(listOf(filter), settings, scanIntent()) == 0 }.getOrDefault(false)
-        _backgroundScan.value = ok
-        return ok
-    }
-
-    @SuppressLint("MissingPermission")
-    @Synchronized
-    fun stopBackgroundScan() {
-        val scanner = appContext.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
-        runCatching { scanner?.stopScan(scanIntent()) }
-        _backgroundScan.value = false
-        selector.clear()
+        val scanSettings = ScanSettings.Builder().setScanMode(wanted).build()
+        val started = runCatching { scanner.startScan(listOf(filter), scanSettings, scanIntent()) == 0 }
+            .onFailure { Log.w("EarbudsMonitor", "Couldn't start the background scan", it) }
+            .getOrDefault(false)
+        if (started) scanMode = wanted
     }
 
     private fun scanIntent(): PendingIntent {

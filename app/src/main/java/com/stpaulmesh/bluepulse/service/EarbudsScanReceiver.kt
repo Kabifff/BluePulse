@@ -14,18 +14,17 @@ import android.bluetooth.le.ScanResult
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import androidx.core.content.IntentCompat
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.domain.AppleEarbuds
 
-/** Receives the background scan's AirPods / Beats messages (see [EarbudsMonitor.startBackgroundScan]). */
+/** Receives the background scan's AirPods / Beats messages (see [EarbudsMonitor.updateBackgroundScan]). */
 class EarbudsScanReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val results: List<ScanResult> = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java)
-        } else {
-            @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT)
-        } ?: return
+        val results = IntentCompat.getParcelableArrayListExtra(
+            intent, BluetoothLeScanner.EXTRA_LIST_SCAN_RESULT, ScanResult::class.java
+        ) ?: return
+        EarbudsMonitor.onBackgroundResults()
         for (r in results) {
             EarbudsMonitor.onAdvertisement(r.scanRecord?.getManufacturerSpecificData(AppleEarbuds.APPLE_COMPANY_ID), r.rssi)
         }

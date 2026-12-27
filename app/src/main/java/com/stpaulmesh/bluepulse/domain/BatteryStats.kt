@@ -54,12 +54,13 @@ object BatteryStats {
     /** [readings] are of one key, oldest first. */
     fun summarize(readings: List<BatteryReading>): BatterySummary? {
         val latest = readings.lastOrNull() ?: return null
+        val drain = drainPerHour(readings)
         return BatterySummary(
             key = latest.key,
             label = latest.label,
             latest = latest,
-            drainPerHour = drainPerHour(readings),
-            hoursLeft = drainPerHour(readings)?.takeIf { it > 0.05 && !latest.charging }?.let { latest.percent / it },
+            drainPerHour = drain,
+            hoursLeft = drain?.takeIf { it > 0.05 && !latest.charging }?.let { latest.percent / it },
             charges = charges(readings)
         )
     }

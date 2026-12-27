@@ -39,7 +39,7 @@ sealed interface UpdateState {
 }
 
 /**
- * Checks for, downloads and installs new versions. Only the GitHub build has one; the Google
+ * Checks for, downloads and installs new versions. Only the GitHub build has one; the
  * store build (F-Droid / Google Play) gets updates from the store. Nothing here runs unless the user turns updates on.
  */
 interface AppUpdater {

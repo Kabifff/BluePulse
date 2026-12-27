@@ -196,6 +196,9 @@ object WifiScanner {
             }
         }
         val finalStatus = if (aps.isEmpty() && !wm.isWifiEnabled) WifiStatus.WIFI_OFF else WifiStatus.OK
+        // Forget networks we've walked away from, unless a finder may still be drawing them.
+        history.entries.removeIf { (_, h) -> synchronized(h) { h.isEmpty() || now - h.last().timeMs > STALE_MS } }
+        lastEmitted.values.removeIf { now - it > 2 * STALE_MS }
         _state.update { it.copy(status = finalStatus, aps = aps, lastResultsMs = now) }
     }
 
