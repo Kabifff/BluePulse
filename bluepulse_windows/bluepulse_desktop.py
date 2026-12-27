@@ -1720,6 +1720,7 @@ class BluePulseDesktopApp(ctk.CTk):
 def _self_test() -> str:
     """Build the window, feed it sample advertisements, and exercise every panel."""
     app = BluePulseDesktopApp()
+    app._wifi_busy = True  # no real Wi-Fi scans: their results would replace the sample networks below
     from bleak.backends.device import BLEDevice as _Dev
 
     def adv(name, rssi, mfr=None, svc=None, uuids=None):
