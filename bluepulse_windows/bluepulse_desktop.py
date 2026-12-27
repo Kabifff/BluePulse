@@ -1080,6 +1080,8 @@ class BluePulseDesktopApp(ctk.CTk):
                     for ap in self.wifi_aps:
                         if ap.bssid != own_bssid:  # the connected one already has a fresher reading
                             self.wifi_history.setdefault(ap.bssid, deque(maxlen=400)).append((now, ap.rssi))
+                    for b in [b for b, h in self.wifi_history.items() if now - h[-1][0] > 600 and b != self.finder_wifi]:
+                        del self.wifi_history[b]
         if self.inspector_tabs.get() == "Interference":
             self._update_interference()
 
@@ -1444,8 +1446,14 @@ class BluePulseDesktopApp(ctk.CTk):
             self._post(self._on_gatt_ready, address, summary, client.mtu_size)
             if uart:
                 tx = next(c for c in chars.values() if c.uuid.lower() == uart[3])
-                await client.start_notify(tx, self._on_notify)
-                self.notifying.add(tx.handle)
+                try:
+                    await client.start_notify(tx, self._on_notify)
+                    self.notifying.add(tx.handle)
+                except Exception as e:  # the rest of the connection still works
+                    log.info("Couldn't listen to the serial port: %s", e)
+                    if not client.is_connected:
+                        raise
+                    self._post(self._log, f"Can't receive on the serial port: {e}")
         except Exception as e:
             msg = str(e) or e.__class__.__name__
             log.warning("GATT connection failed: %s", msg)
@@ -1541,11 +1549,12 @@ class BluePulseDesktopApp(ctk.CTk):
         ch = self._selected_char()
         if ch is None or self.client is None:
             return
-        self._run_gatt(self._gatt_read(ch))
+        self._run_gatt(self._gatt_read(self.client, ch))
 
-    async def _gatt_read(self, ch):
+    # These run on the Bluetooth thread, where self.client may already be gone: they get their own reference.
+    async def _gatt_read(self, client, ch):
         try:
-            raw = bytes(await self.client.read_gatt_char(ch))
+            raw = bytes(await client.read_gatt_char(ch))
             self.gatt_values[ch.uuid + f"#{ch.handle}"] = raw
             self._post(self._log, f"Read {ble.short_id(ch.uuid)}: {ble.format_value(ch.uuid, raw)}")
             self._post(self._render_gatt)
@@ -1568,12 +1577,12 @@ class BluePulseDesktopApp(ctk.CTk):
             data = text.encode("utf-8")
         if not data:
             return
-        self._run_gatt(self._gatt_write(ch, data))
+        self._run_gatt(self._gatt_write(self.client, ch, data))
 
-    async def _gatt_write(self, ch, data: bytes):
+    async def _gatt_write(self, client, ch, data: bytes):
         try:
             response = "write" in ch.properties
-            await self.client.write_gatt_char(ch, data, response=response)
+            await client.write_gatt_char(ch, data, response=response)
             self._post(self._log, f"Wrote {ble.short_id(ch.uuid)}: {data.hex().upper()}")
         except Exception as e:
             self._post(self._log, f"Write failed: {e}")
@@ -1585,15 +1594,15 @@ class BluePulseDesktopApp(ctk.CTk):
         if "notify" not in ch.properties and "indicate" not in ch.properties:
             self._log("That characteristic doesn't support notifications.")
             return
-        self._run_gatt(self._gatt_notify(ch, ch.handle not in self.notifying))
+        self._run_gatt(self._gatt_notify(self.client, ch, ch.handle not in self.notifying))
 
-    async def _gatt_notify(self, ch, enable: bool):
+    async def _gatt_notify(self, client, ch, enable: bool):
         try:
             if enable:
-                await self.client.start_notify(ch, self._on_notify)
+                await client.start_notify(ch, self._on_notify)
                 self.notifying.add(ch.handle)
             else:
-                await self.client.stop_notify(ch)
+                await client.stop_notify(ch)
                 self.notifying.discard(ch.handle)
             self._post(self._log, f"{'Subscribed to' if enable else 'Unsubscribed from'} {ble.short_id(ch.uuid)}")
             self._post(self._render_gatt)
@@ -1617,13 +1626,13 @@ class BluePulseDesktopApp(ctk.CTk):
         if rx is None:
             return
         self._log("» " + text)
-        self._run_gatt(self._gatt_uart_send(rx, (text + "\n").encode("utf-8")))
+        self._run_gatt(self._gatt_uart_send(self.client, rx, (text + "\n").encode("utf-8")))
 
-    async def _gatt_uart_send(self, rx, data: bytes):
+    async def _gatt_uart_send(self, client, rx, data: bytes):
         try:
-            chunk = max(20, (self.client.mtu_size or 23) - 3)
+            chunk = max(20, (client.mtu_size or 23) - 3)
             for i in range(0, len(data), chunk):
-                await self.client.write_gatt_char(rx, data[i:i + chunk], response="write" in rx.properties)
+                await client.write_gatt_char(rx, data[i:i + chunk], response="write" in rx.properties)
         except Exception as e:
             self._post(self._log, f"Send failed: {e}")
 
