@@ -12,13 +12,11 @@ package com.stpaulmesh.bluepulse
 import android.app.Application
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
 import com.stpaulmesh.bluepulse.data.AutoConnector
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import androidx.core.content.ContextCompat
 import com.stpaulmesh.bluepulse.data.BatteryHistoryStore
 import com.stpaulmesh.bluepulse.data.ConnectionHistoryStore
@@ -29,6 +27,7 @@ import com.stpaulmesh.bluepulse.data.KeyFinders
 import com.stpaulmesh.bluepulse.data.ScanManager
 import com.stpaulmesh.bluepulse.data.SettingsStore
 import com.stpaulmesh.bluepulse.data.WifiScanner
+import com.stpaulmesh.bluepulse.data.bluetoothDevice
 
 class BluePulseApp : Application() {
     lateinit var settings: SettingsStore
@@ -66,11 +65,7 @@ class BluePulseApp : Application() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val level = intent.getIntExtra(EXTRA_BATTERY_LEVEL, -1).takeIf { it in 0..100 } ?: return
-                val device: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-                } else {
-                    @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-                }) ?: return
+                val device = intent.bluetoothDevice() ?: return
                 batteryHistory.recordDevice(device.address, runCatching { device.name }.getOrNull(), level)
             }
         }

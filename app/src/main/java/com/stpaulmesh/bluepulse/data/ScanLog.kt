@@ -10,12 +10,14 @@
 package com.stpaulmesh.bluepulse.data
 
 import android.content.Context
+import android.util.Log
 import com.stpaulmesh.bluepulse.domain.ScanLogAggregator
 import com.stpaulmesh.bluepulse.domain.ScanLogDevice
 import com.stpaulmesh.bluepulse.domain.ScanLogEntry
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
+import java.io.Writer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,6 +66,7 @@ object ScanLog {
         synchronized(this) {
             entries.groupBy { dayName(it.minuteMs) }.forEach { (day, list) ->
                 runCatching { File(d, "$day.jsonl").appendText(list.joinToString("\n", postfix = "\n") { it.toJson().toString() }) }
+                    .onFailure { Log.w("ScanLog", "Couldn't write to the scan log", it) }
             }
             if (nowMs - lastPruneMs > 60 * 60_000L) {
                 lastPruneMs = nowMs
@@ -94,37 +97,48 @@ object ScanLog {
     fun sizeBytes(): Long = dayFiles().sumOf { it.length() }
 
     /** Every stored entry, oldest first, read lazily. Optionally only one device's. */
-    fun entries(address: String? = null): Sequence<ScanLogEntry> = dayFiles().asSequence().flatMap { f ->
-        runCatching { f.readLines() }.getOrDefault(emptyList()).asSequence().mapNotNull { line ->
-            if (address != null && "\"$address\"" !in line) return@mapNotNull null
-            runCatching { ScanLogEntry.fromJson(JSONObject(line)) }.getOrNull()
+    fun entries(address: String? = null): Sequence<ScanLogEntry> = dayFiles().asSequence().flatMap(::lines)
+        .filter { address == null || "\"$address\"" in it }
+        .mapNotNull { runCatching { ScanLogEntry.fromJson(JSONObject(it)) }.getOrNull() }
+        .filter { address == null || it.address == address }
+
+    /** One line at a time: a day can be tens of megabytes. */
+    private fun lines(f: File): Sequence<String> = sequence {
+        try {
+            f.bufferedReader().use { r ->
+                while (true) yield(r.readLine() ?: break)
+            }
+        } catch (e: IOException) {
+            Log.w("ScanLog", "Couldn't read ${f.name}", e) // deleted meanwhile, or damaged: go on with the next day
         }
-    }.filter { address == null || it.address == address }
+    }
 
     fun devices(): List<ScanLogDevice> = ScanLogAggregator.devices(entries())
 
     fun clear() {
         synchronized(lock) { aggregator.drain(0, all = true) }
-        dayFiles().forEach { it.delete() }
+        synchronized(this) { dayFiles().forEach { it.delete() } }
     }
 
     /** Writes the log (or one device's) as a single JSON file for sharing. */
     fun export(cacheDir: File, address: String? = null): File? = runCatching {
         flush()
-        val arr = JSONArray()
-        entries(address).forEach { arr.put(it.toJson()) }
         val out = File(File(cacheDir, "shared").apply { mkdirs() }, "bluepulse-scan-log-${dayName(System.currentTimeMillis())}.json")
-        out.writeText(
-            JSONObject()
-                .put("app", "Blue Pulse")
-                .put("format", "One entry per device per minute. t = minute start (ms since 1970, UTC), a = address, " +
-                    "n = name, c = advertisements heard, min/max/avg = signal in dBm.")
-                .put("exportedMs", System.currentTimeMillis())
-                .put("entries", arr)
-                .toString(1)
-        )
+        out.bufferedWriter().use { writeJson(it, entries(address), System.currentTimeMillis()) }
         out
-    }.getOrNull()
+    }.onFailure { Log.w("ScanLog", "Export failed", it) }.getOrNull()
+
+    /** Writes entry by entry, because the whole log at once doesn't fit in memory. */
+    internal fun writeJson(out: Writer, entries: Sequence<ScanLogEntry>, exportedMs: Long) {
+        val about = "One entry per device per minute. t = minute start (ms since 1970, UTC), a = address, " +
+            "n = name, c = advertisements heard, min/max/avg = signal in dBm."
+        out.write("{\n \"app\": \"Blue Pulse\",\n \"format\": ${JSONObject.quote(about)},\n \"exportedMs\": $exportedMs,\n \"entries\": [")
+        entries.forEachIndexed { i, e ->
+            out.write(if (i == 0) "\n  " else ",\n  ")
+            out.write(e.toJson().toString())
+        }
+        out.write("\n ]\n}\n")
+    }
 
     private fun dayName(ms: Long): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(ms))

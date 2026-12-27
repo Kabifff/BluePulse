@@ -10,10 +10,10 @@
 package com.stpaulmesh.bluepulse.data
 
 import com.stpaulmesh.bluepulse.hid.HidReports
+import com.stpaulmesh.bluepulse.hid.KeyboardLayout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,24 +22,9 @@ class UtilityFeaturesTest {
     // ------------------------------------------------------------ HID keyboard / mouse reports
 
     @Test
-    fun keyMapCoversLettersDigitsAndShiftedSymbols() {
-        assertEquals(0x04 to false, HidReports.keyFor('a'))
-        assertEquals(0x1D to false, HidReports.keyFor('z'))
-        assertEquals(0x04 to true, HidReports.keyFor('A'))
-        assertEquals(0x1E to false, HidReports.keyFor('1'))
-        assertEquals(0x27 to false, HidReports.keyFor('0'))
-        assertEquals(0x1E to true, HidReports.keyFor('!'))
-        assertEquals(0x1F to true, HidReports.keyFor('@'))
-        assertEquals(0x2C to false, HidReports.keyFor(' '))
-        assertEquals(HidReports.KEY_ENTER to false, HidReports.keyFor('\n'))
-        assertEquals(0x38 to true, HidReports.keyFor('?'))
-        assertNull(HidReports.keyFor('é'))
-    }
-
-    @Test
     fun reportsHaveTheSizesTheDescriptorDeclares() {
-        assertEquals(8, HidReports.keyboardReport(0x04, HidReports.MOD_SHIFT).size)
-        assertEquals(HidReports.MOD_SHIFT.toByte(), HidReports.keyboardReport(0x04, HidReports.MOD_SHIFT)[0])
+        assertEquals(8, HidReports.keyboardReport(0x04, KeyboardLayout.SHIFT).size)
+        assertEquals(KeyboardLayout.SHIFT.toByte(), HidReports.keyboardReport(0x04, KeyboardLayout.SHIFT)[0])
         assertEquals(0x04.toByte(), HidReports.keyboardReport(0x04)[2])
         assertArrayEquals(byteArrayOf(1, 127, -127, 0), HidReports.mouseReport(1, 500, -500))
         assertArrayEquals(byteArrayOf(0xE9.toByte(), 0x00), HidReports.consumerReport(HidReports.VOLUME_UP))

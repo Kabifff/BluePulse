@@ -6,10 +6,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Keep the saved Tile keys out of backups and phone-to-phone transfers. -->
-    <application
-        android:fullBackupContent="@xml/backup_rules"
-        android:dataExtractionRules="@xml/data_extraction_rules">
+    <application>
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />

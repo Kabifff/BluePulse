@@ -15,14 +15,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import com.stpaulmesh.bluepulse.BluePulseApp
+import com.stpaulmesh.bluepulse.data.AudioRule
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
 import com.stpaulmesh.bluepulse.data.LocationHelper
+import com.stpaulmesh.bluepulse.data.batteryPercent
+import com.stpaulmesh.bluepulse.data.bluetoothDevice
+import com.stpaulmesh.bluepulse.data.pressMediaKey
 
 /**
  * Hears every Bluetooth link going up or down, even when Blue Pulse isn't open. It logs the
@@ -38,11 +42,7 @@ class BluetoothEventReceiver : BroadcastReceiver() {
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> false
             else -> return
         }
-        val device: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-        } else {
-            @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-        }) ?: return
+        val device = intent.bluetoothDevice() ?: return
         val app = context.applicationContext as? BluePulseApp ?: return
         val address = device.address ?: return
         val name = runCatching { device.name }.getOrNull()
@@ -52,36 +52,38 @@ class BluetoothEventReceiver : BroadcastReceiver() {
         )
 
         // AirPods / Beats: battery popup and ear detection run while they're connected.
-        if (connected) EarbudsMonitor.onAudioDeviceConnected(name) else EarbudsMonitor.onAudioDeviceDisconnected(name)
-        // Battery: headsets report their level a few seconds after connecting.
-        if (connected) {
-            Handler(Looper.getMainLooper()).postDelayed({
-                val level = runCatching { device.javaClass.getMethod("getBatteryLevel").invoke(device) as? Int }.getOrNull()
-                app.batteryHistory.recordDevice(address, name, level?.takeIf { it in 0..100 })
-            }, BATTERY_READ_DELAY_MS)
+        if (!connected) {
+            EarbudsMonitor.onAudioDeviceDisconnected(address)
+            return
         }
+        EarbudsMonitor.onAudioDeviceConnected(address, name)
 
-        val rule = app.settings.audioRule(address) ?: return
-        if (!connected) return
+        // The rest happens a few seconds from now. Android may end the app's process as soon as a
+        // receiver is done, so it's only told so after the last step.
+        val pending = goAsync()
+        val handler = Handler(Looper.getMainLooper())
         // Android restores its own remembered volume a moment after the audio profile connects,
         // so wait a little before applying ours.
-        val pending = goAsync()
-        Handler(Looper.getMainLooper()).postDelayed({
-            runCatching {
-                val audio = context.getSystemService(AudioManager::class.java)
-                if (audio != null) {
-                    rule.volumePercent?.let { pct ->
-                        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * pct.coerceIn(0, 100) + 50) / 100, 0)
-                    }
-                    if (rule.resumePlayback) {
-                        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
-                        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
-                    }
-                }
+        app.settings.audioRule(address)?.let { rule -> handler.postDelayed({ applyRule(rule, context) }, APPLY_DELAY_MS) }
+        // Headsets report their battery level a few seconds after connecting.
+        handler.postDelayed({
+            try {
+                app.batteryHistory.recordDevice(address, name, device.batteryPercent())
+            } finally {
+                pending.finish()
             }
-            pending.finish()
-        }, APPLY_DELAY_MS)
+        }, BATTERY_READ_DELAY_MS)
+    }
+
+    private fun applyRule(rule: AudioRule, context: Context) {
+        runCatching {
+            val audio = context.getSystemService(AudioManager::class.java) ?: return
+            rule.volumePercent?.let { pct ->
+                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * pct.coerceIn(0, 100) + 50) / 100, 0)
+            }
+            if (rule.resumePlayback) audio.pressMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+        }.onFailure { Log.w("BluetoothEventReceiver", "Couldn't apply the audio rule", it) }
     }
 
     private companion object {

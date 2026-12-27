@@ -114,7 +114,7 @@ class PairedDeviceManager(private val context: Context) {
                 category = major?.let { majorClassLabel(it) } ?: "Unknown",
                 connected = profiles.isNotEmpty() || hiddenIsConnected(d) == true,
                 profiles = profiles,
-                batteryPercent = hiddenBatteryLevel(d),
+                batteryPercent = d.batteryPercent(),
                 codec = snapshot[BluetoothProfile.A2DP]?.let { codecOf(it, d) },
                 isAudio = isAudio || profiles.isNotEmpty()
             )
@@ -141,10 +141,6 @@ class PairedDeviceManager(private val context: Context) {
             .getOrDefault(false)
             .also { if (it) refresh() }
     }
-
-    private fun hiddenBatteryLevel(d: BluetoothDevice): Int? = runCatching {
-        (d.javaClass.getMethod("getBatteryLevel").invoke(d) as? Int)?.takeIf { it in 0..100 }
-    }.getOrNull()
 
     private fun hiddenIsConnected(d: BluetoothDevice): Boolean? = runCatching {
         d.javaClass.getMethod("isConnected").invoke(d) as? Boolean

@@ -10,6 +10,7 @@
 package com.stpaulmesh.bluepulse.data
 
 import android.content.Context
+import android.util.Log
 import com.stpaulmesh.bluepulse.domain.BatteryReading
 import com.stpaulmesh.bluepulse.domain.BatteryStats
 import com.stpaulmesh.bluepulse.domain.EarbudsReading
@@ -72,18 +73,18 @@ class BatteryHistoryStore(private val context: Context, private val settings: Se
 
     private fun save(list: List<BatteryReading>) {
         _readings.value = list
-        val arr = JSONArray()
-        list.forEach {
-            arr.put(JSONObject().put("k", it.key).put("l", it.label).put("t", it.timeMs).put("p", it.percent).put("c", it.charging))
-        }
-        val text = arr.toString()
         // Off the caller's thread (often the main one); one writer keeps the saves in order.
         writer.execute {
+            if (list !== _readings.value) return@execute // a newer save is already waiting
             runCatching {
+                val arr = JSONArray()
+                list.forEach {
+                    arr.put(JSONObject().put("k", it.key).put("l", it.label).put("t", it.timeMs).put("p", it.percent).put("c", it.charging))
+                }
                 val tmp = File(file.path + ".tmp")
-                tmp.writeText(text)
-                tmp.renameTo(file)
-            }
+                tmp.writeText(arr.toString())
+                check(tmp.renameTo(file)) { "couldn't replace ${file.name}" }
+            }.onFailure { Log.w("BatteryHistoryStore", "Couldn't save the battery history", it) }
         }
     }
 

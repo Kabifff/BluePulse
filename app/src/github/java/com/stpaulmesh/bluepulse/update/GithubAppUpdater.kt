@@ -196,7 +196,7 @@ class GithubAppUpdater(context: Context) : AppUpdater {
             _state.value = UpdateState.Failed("The downloaded file is gone. Download it again.", release)
             return
         }
-        if (Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+        if (!app.packageManager.canRequestPackageInstalls()) {
             // One-time permission: "Install unknown apps" for Blue Pulse.
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

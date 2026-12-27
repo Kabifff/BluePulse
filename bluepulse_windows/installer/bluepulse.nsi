@@ -56,6 +56,7 @@ FunctionEnd
 
 Section "${APPNAME} (required)" SecMain
   SectionIn RO
+  RMDir /r "$INSTDIR\_internal" ; files an older version had and this one doesn't
   SetOutPath "$INSTDIR"
   File /r "..\dist\BluePulse\*.*"
   File "..\bluepulse.ico"
@@ -99,7 +100,13 @@ Section "Uninstall"
   SetShellVarContext all
   Delete "$DESKTOP\${APPNAME}.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
-  RMDir /r "$INSTDIR"
+  ; Only what the installer put there: the folder is the user's choice and may hold other files.
+  Delete "$INSTDIR\${APPEXE}"
+  Delete "$INSTDIR\bluepulse.ico"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir /r "$INSTDIR\_internal"
+  RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "Software\BluePulse"
   ; Settings and logs in %LOCALAPPDATA%\BluePulse are left in place on purpose.

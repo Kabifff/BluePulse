@@ -172,13 +172,15 @@ fun BeaconScreen(
                         onStop()
                     } else {
                         val parsedUuid = runCatching { UUID.fromString(uuid.trim()) }.getOrNull()
-                        val maj = major.trim().toIntOrNull()
-                        val min = minor.trim().toIntOrNull()
-                        val pwr = power.trim().toIntOrNull()
+                        // Fields this format doesn't show keep their defaults, whatever was typed in them.
+                        val hasMajorMinor = format == BeaconFormat.IBEACON || format == BeaconFormat.ALTBEACON
+                        val maj = if (hasMajorMinor) major.trim().toIntOrNull() else 1
+                        val min = if (hasMajorMinor) minor.trim().toIntOrNull() else 1
+                        val pwr = if (format != BeaconFormat.CUSTOM) power.trim().toIntOrNull() else -59
                         when {
                             format != BeaconFormat.EDDYSTONE_URL && parsedUuid == null ->
                                 onError("That isn't a valid UUID (format: 8-4-4-4-12 hex digits).")
-                            maj == null || min == null || pwr == null -> onError("Major, minor and power must be numbers.")
+                            maj == null || min == null || pwr == null -> onError(if (hasMajorMinor) "Major, minor and power must be numbers." else "Power must be a number.")
                             else -> onStart(
                                 BeaconConfig(format, parsedUuid ?: UUID.fromString(DEFAULT_BEACON_UUID), maj, min, pwr, url.trim())
                             )

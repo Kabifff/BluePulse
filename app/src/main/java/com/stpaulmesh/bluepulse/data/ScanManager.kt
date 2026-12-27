@@ -19,9 +19,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder
 import com.stpaulmesh.bluepulse.decoder.BeaconParser
 import com.stpaulmesh.bluepulse.decoder.toHex
@@ -223,16 +223,20 @@ object ScanManager {
      */
     fun reportLinkRssi(address: String, rssi: Int) {
         val now = System.currentTimeMillis()
-        val hist = rssiHistory.getOrPut(address) { ArrayDeque() }
-        synchronized(hist) {
-            hist.addLast(RssiPoint(address, now, rssi))
-            while (hist.isNotEmpty() && (now - hist.first().timeMs > HISTORY_MS || hist.size > 600)) hist.removeFirst()
-        }
+        addSample(RssiPoint(address, now, rssi))
         records.computeIfPresent(address) { _, r ->
             r.copy(rssi = rssi, estimatedDistanceMeters = analyzer.calculateDistance(rssi), lastSeenMs = now)
         }
         settings.favorite(address)?.let { favoritePresence[address] = now }
-        _samples.tryEmit(RssiPoint(address, now, rssi))
+    }
+
+    private fun addSample(p: RssiPoint) {
+        val hist = rssiHistory.getOrPut(p.address) { ArrayDeque() }
+        synchronized(hist) {
+            hist.addLast(p)
+            while (hist.isNotEmpty() && (p.timeMs - hist.first().timeMs > HISTORY_MS || hist.size > 600)) hist.removeFirst()
+        }
+        _samples.tryEmit(p)
     }
 
     private fun refreshFavorite(address: String) {
@@ -268,18 +272,13 @@ object ScanManager {
         val advertisedTx = result.scanRecord?.txPowerLevel?.takeIf { it != Int.MIN_VALUE }
 
         // Signal history and advertising rhythm
-        val hist = rssiHistory.getOrPut(address) { ArrayDeque() }
-        synchronized(hist) {
-            hist.addLast(RssiPoint(address, now, result.rssi))
-            while (hist.isNotEmpty() && (now - hist.first().timeMs > HISTORY_MS || hist.size > 600)) hist.removeFirst()
-        }
+        addSample(RssiPoint(address, now, result.rssi))
         val times = advTimes.getOrPut(address) { ArrayDeque() }
         val interval = synchronized(times) {
             times.addLast(now)
             while (times.size > 24) times.removeFirst()
             estimateAdvertisingIntervalMs(times.toList())
         }
-        _samples.tryEmit(RssiPoint(address, now, result.rssi))
         ScanLog.record(address, name, result.rssi, now)
         result.scanRecord?.getManufacturerSpecificData(AppleEarbuds.APPLE_COMPANY_ID)?.let {
             EarbudsMonitor.onAdvertisement(it, result.rssi, now)
@@ -319,7 +318,7 @@ object ScanManager {
             favoritePresence[address] = now
             leftBehindNotified.remove(address)
             val absentFor = now - (previous?.lastSeenMs ?: fav.lastSeenMs)
-            if (settings.alertFavorites.value && (previous == null || absentFor > FAVORITE_ABSENT_MS) && absentFor > FAVORITE_ABSENT_MS) {
+            if (settings.alertFavorites.value && absentFor > FAVORITE_ABSENT_MS) {
                 AlertNotifier.favoriteNearby(appContext, fav.nickname ?: name ?: address, address)
             }
             if (now - (favoriteLastWrite[address] ?: 0L) > 30_000) {
@@ -399,20 +398,12 @@ object ScanManager {
 
     @SuppressLint("MissingPermission")
     private fun onClassicFound(intent: Intent) {
-        val device: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
-        } else {
-            @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
-        }) ?: return
+        val device = intent.bluetoothDevice() ?: return
         val now = System.currentTimeMillis()
         val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
             .takeIf { it != Short.MIN_VALUE.toInt() } ?: -100
         val address = device.address ?: return
-        val btClass: BluetoothClass? = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
-        } else {
-            @Suppress("DEPRECATION") intent.getParcelableExtra(BluetoothDevice.EXTRA_CLASS)
-        }
+        val btClass = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_CLASS, BluetoothClass::class.java)
         val previous = records[address]
         if (previous != null && previous.kind == RadioKind.LE) return // already known over LE
         val fav = settings.favorite(address)
@@ -433,22 +424,9 @@ object ScanManager {
             kind = RadioKind.CLASSIC,
             isFavorite = fav != null,
             nickname = fav?.nickname,
-            classicType = btClass?.let { classLabel(it.majorDeviceClass) }
+            classicType = btClass?.let { PairedDeviceManager.majorClassLabel(it.majorDeviceClass) }
         )
         publish()
-    }
-
-    private fun classLabel(major: Int): String = when (major) {
-        BluetoothClass.Device.Major.AUDIO_VIDEO -> "Audio / video"
-        BluetoothClass.Device.Major.COMPUTER -> "Computer"
-        BluetoothClass.Device.Major.PHONE -> "Phone"
-        BluetoothClass.Device.Major.PERIPHERAL -> "Keyboard / mouse / peripheral"
-        BluetoothClass.Device.Major.WEARABLE -> "Wearable"
-        BluetoothClass.Device.Major.HEALTH -> "Health"
-        BluetoothClass.Device.Major.IMAGING -> "Printer / camera"
-        BluetoothClass.Device.Major.NETWORKING -> "Network access point"
-        BluetoothClass.Device.Major.TOY -> "Toy"
-        else -> "Other"
     }
 
     // ---------------------------------------------------------------- separation alert
