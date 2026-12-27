@@ -47,10 +47,6 @@ class VirtualPeripheralSimulator(private val bluetoothAdapter: BluetoothAdapter?
 
     val isAdvertising: Boolean get() = currentCallback != null
 
-    /** Backwards-compatible: a connectable device advertising one service UUID. */
-    fun startAdvertisingBeacon(serviceUuid: UUID, deviceName: String, onResult: (Boolean, String?) -> Unit) =
-        start(BeaconConfig(BeaconFormat.CUSTOM, serviceUuid), deviceName, onResult)
-
     @SuppressLint("MissingPermission")
     fun start(config: BeaconConfig, deviceName: String, onResult: (Boolean, String?) -> Unit) {
         val adv = advertiser
@@ -74,11 +70,13 @@ class VirtualPeripheralSimulator(private val bluetoothAdapter: BluetoothAdapter?
 
         val callback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
+                if (currentCallback !== this) return
                 val what = if (config.format == BeaconFormat.CUSTOM) deviceName else config.format.label
                 onResult(true, "Broadcasting $what")
             }
 
             override fun onStartFailure(errorCode: Int) {
+                if (currentCallback !== this) return // stopped, or replaced by a newer beacon
                 currentCallback = null
                 onResult(false, advertiseErrorText(errorCode))
             }

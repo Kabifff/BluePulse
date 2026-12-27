@@ -77,6 +77,8 @@ fun BluePulseRoot(
     var route by rememberSaveable { mutableStateOf("scan") }
     /** Where the device manager returns to (it opens from Scan, Settings and Tools). */
     var managerBack by rememberSaveable { mutableStateOf("tools") }
+    /** Where a device page returns to: the Scan or Trackers tab, or the device manager. */
+    var deviceBack by rememberSaveable { mutableStateOf("scan") }
     var historyBack by rememberSaveable { mutableStateOf("tools") }
     /** Where the finder returns to: the device page, or the Trackers tab. */
     var finderBack by rememberSaveable { mutableStateOf<String?>(null) }
@@ -130,13 +132,13 @@ fun BluePulseRoot(
 
         route.startsWith("device:") -> {
             val address = route.removePrefix("device:")
-            BackHandler { route = "scan" }
+            BackHandler { route = deviceBack }
             DeviceDetailScreen(
                 address = address,
                 device = state.devices.firstOrNull { it.address == address },
                 rssiHistory = viewModel.rssiHistory(address),
                 bondState = viewModel.bondState(address),
-                onBack = { route = "scan" },
+                onBack = { route = deviceBack },
                 onTrustedChange = { viewModel.setTrusted(address, it) },
                 onFavoriteChange = { viewModel.setFavorite(address, it) },
                 onRename = { viewModel.rename(address, it) },
@@ -317,7 +319,7 @@ fun BluePulseRoot(
                 audioRules = rules,
                 onRefresh = viewModel::refreshPaired,
                 onBack = { route = managerBack },
-                onOpen = { route = "device:$it" },
+                onOpen = { deviceBack = "devices"; route = "device:$it" },
                 onFindLastPlace = { historyBack = "devices"; route = "history:$it" },
                 onConnectAudio = { a, c -> withBluetooth { viewModel.setAudioConnected(a, c) } },
                 onUnpair = { withBluetooth { viewModel.unpair(it) } },
@@ -465,7 +467,7 @@ fun BluePulseRoot(
                 history = history,
                 isScanning = state.isScanning,
                 onStartScanning = startScan,
-                onOpenDevice = { route = "device:$it" },
+                onOpenDevice = { deviceBack = "trackers"; route = "device:$it" },
                 onFind = { finderBack = "trackers"; route = "finder:$it" },
                 onRing = { withBluetooth { viewModel.playTrackerSound(it) } },
                 onOpenMap = onOpenMap,
@@ -555,7 +557,7 @@ fun BluePulseRoot(
                     if (!viewModel.startClassicScan()) onMessage("Classic Bluetooth discovery couldn't start.")
                 }
             },
-            onOpenDevice = { route = "device:$it" },
+            onOpenDevice = { deviceBack = "scan"; route = "device:$it" },
             onOpenPaired = { openManager("scan") },
             onExport = onExportCsv,
             bottomBar = bottomBar,

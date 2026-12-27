@@ -143,7 +143,8 @@ fun SerialTerminalScreen(
             }
         }
     }
-    LaunchedEffect(text.length) { scroll.animateScrollTo(scroll.maxValue) }
+    // Not keyed on the text: it stops growing once the log is full, and is laid out after this runs.
+    LaunchedEffect(scroll.maxValue) { scroll.animateScrollTo(scroll.maxValue) }
     val latestSend by rememberUpdatedState<(String, Boolean, String?) -> Unit>({ v, h, l -> send(v, h, l) })
     val latestMacros by rememberUpdatedState(macros)
     LaunchedEffect(repeatMs, lastMacro, ready) {

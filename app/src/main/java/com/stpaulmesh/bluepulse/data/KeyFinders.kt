@@ -209,10 +209,11 @@ object KeyFinders {
             val g = gatt ?: return false
             val done = CompletableDeferred<Boolean>()
             pending = PendingWrite(target, done)
-            val started = runCatching { start(g) }.getOrDefault(false)
-            val ok = started && withTimeoutOrNull(3_000) { done.await() } == true
-            pending = null
-            ok
+            try {
+                runCatching { start(g) }.getOrDefault(false) && withTimeoutOrNull(3_000) { done.await() } == true
+            } finally {
+                pending = null
+            }
         }
 
         /** For a watched tag: beep on link loss, listen for the button, and report signal strength. */

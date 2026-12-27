@@ -112,12 +112,12 @@ fun AutoConnectScreen(
                 }
             }
             items(chosen, key = { "c-" + it.address }) { d ->
-                val i = order.indexOf(d.address)
+                val i = chosen.indexOf(d)
                 DeviceRow(d, checked = true, onCheck = { onOrderChange(order - d.address) }) {
-                    IconButton(onClick = { onOrderChange(order.move(i, i - 1)) }, enabled = i > 0) {
+                    IconButton(onClick = { onOrderChange(order.swap(d.address, chosen[i - 1].address)) }, enabled = i > 0) {
                         Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up")
                     }
-                    IconButton(onClick = { onOrderChange(order.move(i, i + 1)) }, enabled = i < order.size - 1) {
+                    IconButton(onClick = { onOrderChange(order.swap(d.address, chosen[i + 1].address)) }, enabled = i < chosen.size - 1) {
                         Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down")
                     }
                 }
@@ -171,10 +171,5 @@ private fun DeviceRow(d: PairedDeviceInfo, checked: Boolean, onCheck: () -> Unit
     }
 }
 
-private fun List<String>.move(from: Int, to: Int): List<String> {
-    if (from !in indices || to !in indices) return this
-    val m = toMutableList()
-    val x = m.removeAt(from)
-    m.add(to, x)
-    return m
-}
+/** Swaps two devices. The saved order can also hold unpaired ones, which the screen doesn't show and which keep their place. */
+internal fun List<String>.swap(a: String, b: String): List<String> = map { if (it == a) b else if (it == b) a else it }

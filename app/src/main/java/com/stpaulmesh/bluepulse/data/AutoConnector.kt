@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /**
@@ -37,20 +38,29 @@ object AutoConnector {
     @Synchronized
     fun run(context: Context, settings: SettingsStore) {
         if (job?.isActive == true) return
+        _running.value = true
         job = scope.launch {
-            _running.value = true
             val manager = PairedDeviceManager(context.applicationContext)
             try {
                 _status.value = connect(manager, settings)
             } finally {
                 manager.close()
-                _running.value = false
+                finished(coroutineContext.job)
             }
         }
     }
 
+    /** A cancelled run ends a little later, and by then a new one may have started. */
+    @Synchronized
+    private fun finished(run: Job) {
+        if (run === job) _running.value = false
+    }
+
+    @Synchronized
     fun cancel() {
         job?.cancel()
+        job = null
+        _running.value = false
         _status.value = "Stopped."
     }
 

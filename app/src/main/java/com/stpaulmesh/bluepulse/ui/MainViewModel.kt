@@ -309,12 +309,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun installedMakerApps(type: TrackerType): List<MakerApp> =
         MakerApps.forType(type).filter { app.packageManager.getLaunchIntentForPackage(it.packageName) != null }
 
-    fun openMakerApp(maker: MakerApp): Boolean {
-        val intent = app.packageManager.getLaunchIntentForPackage(maker.packageName) ?: return false
-        return runCatching {
-            app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        }.getOrDefault(false)
+    fun openMakerApp(maker: MakerApp): Boolean = openApp(maker.packageName)
+
+    private fun openApp(packageName: String): Boolean {
+        val intent = app.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        return runCatching { app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     }
 
     // Safe places for the left-behind warning
@@ -377,10 +376,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun refreshScanLog() { viewModelScope.launch(Dispatchers.IO) { loadScanLog() } }
     private fun loadScanLog() {
         _scanLogLoading.value = true
-        ScanLog.flush()
-        _scanLogDevices.value = ScanLog.devices()
-        _scanLogBytes.value = ScanLog.sizeBytes()
-        _scanLogLoading.value = false
+        try {
+            ScanLog.flush()
+            _scanLogDevices.value = ScanLog.devices()
+            _scanLogBytes.value = ScanLog.sizeBytes()
+        } finally {
+            _scanLogLoading.value = false
+        }
     }
     suspend fun scanLogEntries(address: String): List<ScanLogEntry> =
         kotlinx.coroutines.withContext(Dispatchers.IO) { ScanLog.entries(address).toList() }
@@ -427,17 +429,19 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     // Earbuds (AirPods / Beats)
     val earbuds: StateFlow<EarbudsReading?> = EarbudsMonitor.reading
     val earbudsConnected: StateFlow<String?> = EarbudsMonitor.connectedName
-    val earbudsBackgroundScan: StateFlow<Boolean> = EarbudsMonitor.backgroundScan
     val earbudsPopup: StateFlow<Boolean> = settings.earbudsPopup.state
     val earDetection: StateFlow<Boolean> = settings.earDetection.state
-    fun setEarbudsPopup(on: Boolean) = settings.earbudsPopup.set(on)
+    fun setEarbudsPopup(on: Boolean) {
+        settings.earbudsPopup.set(on)
+        EarbudsMonitor.updateBackgroundScan()
+    }
     fun setEarDetection(on: Boolean) {
         settings.earDetection.set(on)
-        if (on && EarbudsMonitor.connectedName.value != null) EarbudsMonitor.startBackgroundScan()
+        EarbudsMonitor.updateBackgroundScan()
     }
     /** Looks for earbuds now, even if none are connected (to check their batteries in the case). */
-    fun startEarbudsScan(): Boolean = EarbudsMonitor.startBackgroundScan()
-    fun stopEarbudsScan() { if (EarbudsMonitor.connectedName.value == null) EarbudsMonitor.stopBackgroundScan() }
+    fun startEarbudsScan() = EarbudsMonitor.setLooking(true)
+    fun stopEarbudsScan() = EarbudsMonitor.setLooking(false)
 
     // My trackers
     fun claimTracker(address: String, nickname: String, type: TrackerType) {
@@ -448,13 +452,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun unclaimTracker(address: String) = ScanManager.unclaimTracker(address)
 
     /** Opens the Tile app, which can ring your own Tile. Returns false when it isn't installed. */
-    fun openTileApp(): Boolean {
-        val intent = app.packageManager.getLaunchIntentForPackage(MakerApps.TILE) ?: return false
-        return runCatching {
-            app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        }.getOrDefault(false)
-    }
+    fun openTileApp(): Boolean = openApp(MakerApps.TILE)
 
     fun hasTileApp(): Boolean = app.packageManager.getLaunchIntentForPackage(MakerApps.TILE) != null
 

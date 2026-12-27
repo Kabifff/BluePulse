@@ -26,6 +26,7 @@ object LocationHelper {
     private var cached: GeoPoint? = null
     private var cachedAt = 0L
 
+    @Synchronized
     @SuppressLint("MissingPermission")
     fun lastKnown(context: Context): GeoPoint? {
         val now = System.currentTimeMillis()
@@ -33,7 +34,11 @@ object LocationHelper {
         cachedAt = now
         val granted = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
             .any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-        if (!granted) return null.also { cached = null }
+        if (!granted) {
+            cached = null
+            cachedAt = 0L // look again as soon as it's granted
+            return null
+        }
         val lm = context.getSystemService(LocationManager::class.java) ?: return null
         val best: Location? = runCatching {
             lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }

@@ -11,8 +11,8 @@ package com.stpaulmesh.bluepulse.widget
 
 import android.content.Context
 import android.media.AudioManager
-import android.os.SystemClock
 import android.view.KeyEvent
+import com.stpaulmesh.bluepulse.data.pressMediaKey
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -97,11 +97,7 @@ class MediaKeyAction : ActionCallback {
         when (key) {
             MediaKey.VOLUME_UP -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
             MediaKey.VOLUME_DOWN -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
-            else -> {
-                val now = SystemClock.uptimeMillis()
-                audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, key.keyCode, 0))
-                audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, key.keyCode, 0))
-            }
+            else -> audio.pressMediaKey(key.keyCode)
         }
     }
 }

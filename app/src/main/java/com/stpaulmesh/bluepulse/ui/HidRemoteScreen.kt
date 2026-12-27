@@ -175,7 +175,7 @@ fun HidRemoteScreen(
             }
             when (mode) {
                 0 -> Touchpad(controller, Modifier.weight(1f))
-                1 -> KeyboardPanel(controller)
+                1 -> KeyboardPanel(controller, layout)
                 2 -> MediaPanel(controller)
                 else -> SlidesPanel(controller)
             }
@@ -253,7 +253,7 @@ private fun Touchpad(controller: HidDeviceController, modifier: Modifier) {
 }
 
 @Composable
-private fun KeyboardPanel(controller: HidDeviceController) {
+private fun KeyboardPanel(controller: HidDeviceController, layout: KeyboardLayout) {
     var text by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
@@ -267,7 +267,7 @@ private fun KeyboardPanel(controller: HidDeviceController) {
             Button(onClick = { controller.typeText(text); text = "" }, enabled = text.isNotEmpty()) { Text("Type it") }
             OutlinedButton(onClick = { controller.typeText(text + "\n"); text = "" }, enabled = text.isNotEmpty()) { Text("Type + Enter") }
         }
-        Text("US keyboard layout. Special keys:", style = MaterialTheme.typography.bodySmall)
+        Text("Types for a ${layout.label} keyboard. Special keys:", style = MaterialTheme.typography.bodySmall)
         KeyRow(controller, listOf("Esc" to HidReports.KEY_ESCAPE, "Tab" to HidReports.KEY_TAB, "⌫" to HidReports.KEY_BACKSPACE, "Enter" to HidReports.KEY_ENTER))
         KeyRow(controller, listOf("←" to HidReports.KEY_LEFT, "↑" to HidReports.KEY_UP, "↓" to HidReports.KEY_DOWN, "→" to HidReports.KEY_RIGHT))
     }
