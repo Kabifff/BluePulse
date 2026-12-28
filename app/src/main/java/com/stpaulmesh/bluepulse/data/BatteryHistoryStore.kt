@@ -29,6 +29,7 @@ import java.util.concurrent.Executors
  */
 class BatteryHistoryStore(private val context: Context, private val settings: SettingsStore) {
     private val file = File(context.filesDir, "battery_history.json")
+    private val historyFile = HistoryFile(file)
     private val writer = Executors.newSingleThreadExecutor()
     private val _readings = MutableStateFlow(load())
     /** Every stored reading, oldest first. */
@@ -66,25 +67,36 @@ class BatteryHistoryStore(private val context: Context, private val settings: Se
     }
 
     @Synchronized
-    fun forget(key: String) = save(_readings.value.filter { it.key != key })
+    fun forget(key: String) = save(_readings.value.filter { it.key != key }, removing = true)
 
     @Synchronized
-    fun clear() = save(emptyList())
+    fun clear() = save(emptyList(), removing = true)
 
-    private fun save(list: List<BatteryReading>) {
+    private fun save(list: List<BatteryReading>, removing: Boolean = false) {
         _readings.value = list
         // Off the caller's thread (often the main one); one writer keeps the saves in order.
         writer.execute {
-            if (list !== _readings.value) return@execute // a newer save is already waiting
+            if (!removing && list !== _readings.value) return@execute // a newer save is already waiting
             runCatching {
+                if (list.isEmpty()) return@runCatching historyFile.clear()
                 val arr = JSONArray()
                 list.forEach {
                     arr.put(JSONObject().put("k", it.key).put("l", it.label).put("t", it.timeMs).put("p", it.percent).put("c", it.charging))
                 }
-                val tmp = File(file.path + ".tmp")
-                tmp.writeText(arr.toString())
-                check(tmp.renameTo(file)) { "couldn't replace ${file.name}" }
-            }.onFailure { Log.w("BatteryHistoryStore", "Couldn't save the battery history", it) }
+                historyFile.save(arr.toString())
+            }.onFailure {
+                Log.w("BatteryHistoryStore", "Couldn't save the battery history", it)
+                if (removing) {
+                    val persisted = load()
+                    synchronized(this@BatteryHistoryStore) {
+                        if (_readings.value === list) _readings.value = persisted
+                    }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(context, "Could not remove battery history. Try again.",
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
         }
     }
 
