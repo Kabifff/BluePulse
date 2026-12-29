@@ -316,6 +316,12 @@ class StoreScreenshots {
     }
     @Test fun c2_meter() = shoot("c2_meter", store = false) { interference(); open("Reception meter") }
     @Test fun c3_wifi_finder() = shoot("c3_wifi_finder", store = false) { interference(); open("Find") }
+    @Test fun c11_eyes_free() = shoot("c11_eyes_free", store = false) {
+        scrollToDevices(); open("Car keys")
+        open("Find this device (direction pointer)")
+        compose.onAllNodes(hasText("Vibration finder")).onFirst().performScrollTo()
+        compose.waitForIdle()
+    }
     @Test fun c4_light() = shoot("c4_light", dark = false, store = false) { interference() }
     @Test fun c5_my_trackers() = shoot("c5_my_trackers", store = false) {
         tab("Trackers")
