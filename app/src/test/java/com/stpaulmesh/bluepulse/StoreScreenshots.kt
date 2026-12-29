@@ -31,7 +31,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.unit.Density
-import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.stpaulmesh.bluepulse.data.DeviceRecord
@@ -59,6 +58,7 @@ import com.stpaulmesh.bluepulse.ui.BluePulseRoot
 import com.stpaulmesh.bluepulse.ui.MainViewModel
 import com.stpaulmesh.bluepulse.ui.theme.BluePulseTheme
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -67,6 +67,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.SensorEventBuilder
 import org.robolectric.shadows.ShadowSensor
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -225,7 +226,8 @@ class StoreScreenshots {
         seed()
         before()
         val app = ApplicationProvider.getApplicationContext<BluePulseApp>()
-        val vm = ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainViewModel::class.java)
+        // Not through a factory: the shared one keeps the first test's app, and its settings, for all of them.
+        val vm = MainViewModel(app)
         compose.setContent {
             BluePulseTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
@@ -297,10 +299,7 @@ class StoreScreenshots {
     @Test fun s2_devices() = shoot("2_devices") { scrollTo("LE-Bose QC45") }
     // The list's heading at the top, so "Car keys" (a favorite, listed first) is in full view.
     @Test fun s3_device() = shoot("3_device") { scrollToDevices(); open("Car keys") }
-    @Test fun s4_finder() = shoot("4_finder") {
-        scrollToDevices(); open("Car keys")
-        open("Find this device (direction pointer)")
-    }
+    @Test fun s4_finder() = shoot("4_finder", before = ::sweptBefore) { openFinder(); sweep() }
     @Test fun s5_trackers() = shoot("5_trackers") { tab("Trackers") }
     @Test fun s6_beacon() = shoot("6_beacon") { tab("Tools"); open("Beacons & virtual peripheral") }
     @Test fun s7_light() = shoot("7_light", dark = false)
@@ -320,11 +319,52 @@ class StoreScreenshots {
     }
     @Test fun c2_meter() = shoot("c2_meter", store = false) { interference(); open("Reception meter") }
     @Test fun c3_wifi_finder() = shoot("c3_wifi_finder", store = false) { interference(); open("Find") }
-    @Test fun c11_eyes_free() = shoot("c11_eyes_free", store = false) {
+    private fun openFinder() {
         scrollToDevices(); open("Car keys")
         open("Find this device (direction pointer)")
-        compose.onAllNodes(hasText("Vibration finder")).onFirst().performScrollTo()
+    }
+    /** The first time: the instructions are open. */
+    @Test fun c11_finder_first() = shoot("c11_finder_first", store = false) { openFinder() }
+    /** Beeps and vibration on, in light. */
+    @Test fun c12_finder_light() = shoot("c12_finder_light", dark = false, store = false, before = ::sweptBefore) {
+        openFinder(); open("Beep"); open("Vibrate")
+    }
+    @Test fun c13_finder_large_text() = shoot("c13_finder_large_text", store = false, fontScale = 1.6f, before = ::sweptBefore) { openFinder() }
+    @Test fun c14_finder_details() = shoot("c14_finder_details", store = false, before = ::sweptBefore) {
+        openFinder()
+        compose.onAllNodes(hasText("Proximity Radar")).onFirst().performScrollTo()
         compose.waitForIdle()
+    }
+    /** After a full turn with the keys at 100°, now facing 60°: the arrow points 40° to the right. */
+    private fun sweep() {
+        open("Start sweep")
+        @Suppress("UNCHECKED_CAST")
+        val samples = ScanManager::class.java.getDeclaredField("_samples").apply { isAccessible = true }.get(ScanManager) as MutableSharedFlow<RssiPoint>
+        fun face(deg: Int) {
+            repeat(20) { sendHeading(deg) } // the compass reading is smoothed
+            val towardKeys = kotlin.math.cos(Math.toRadians(deg - 100.0))
+            samples.tryEmit(RssiPoint("F2:11:8C:3D:7E:90", System.currentTimeMillis(), (-66 + 7 * towardKeys).toInt()))
+            compose.waitForIdle()
+        }
+        (0..720 step 5).forEach(::face)
+        (0..60 step 5).forEach(::face)
+        compose.onAllNodes(hasText("Turn right", substring = true)).onFirst().assertExists()
+    }
+    /** The phone upright, screen toward you, facing [deg]. */
+    private fun sendHeading(deg: Int) {
+        val half = Math.toRadians(-deg / 2.0)
+        val r = kotlin.math.sqrt(0.5)
+        val c = (kotlin.math.cos(half) * r).toFloat()
+        val s = (kotlin.math.sin(half) * r).toFloat()
+        val manager = ApplicationProvider.getApplicationContext<BluePulseApp>().getSystemService(SensorManager::class.java)
+        val event = SensorEventBuilder.newBuilder().setValues(floatArrayOf(c, s, s, c))
+            .setSensor(manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)!!).build()
+        shadowOf(manager).sendSensorEventToListeners(event)
+    }
+    private fun sweptBefore() {
+        ApplicationProvider.getApplicationContext<BluePulseApp>().settings.setFinderHelpSeen()
+        val ctx = ApplicationProvider.getApplicationContext<BluePulseApp>()
+        shadowOf(ctx.getSystemService(android.os.VibratorManager::class.java).defaultVibrator).setHasVibrator(true)
     }
     @Test fun c4_light() = shoot("c4_light", dark = false, store = false) { interference() }
     @Test fun c5_my_trackers() = shoot("c5_my_trackers", store = false) {

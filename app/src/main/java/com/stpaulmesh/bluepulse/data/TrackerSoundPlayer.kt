@@ -94,7 +94,7 @@ class TrackerSoundPlayer(private val context: Context) {
                 }
             }
             return if (type == TrackerType.TILE) {
-                "This Tile didn't accept the sound command. Tiles only ring for their owner's account — use the arrow and the audio finder to walk to it."
+                "This Tile didn't accept the sound command. Tiles only ring for their owner's account — use the arrow and the beeps in Find to walk to it."
             } else {
                 "This tracker doesn't offer a sound command right now (most only beep when away from their owner)."
             }

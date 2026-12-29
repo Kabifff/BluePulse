@@ -11,6 +11,8 @@ package com.stpaulmesh.bluepulse.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,8 +47,9 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FinderScreen(
+internal fun FinderScreen(
     address: String,
     device: DeviceRecord?,
     favorite: Favorite?,
@@ -69,7 +72,8 @@ fun FinderScreen(
     /** Opens the Tile app to ring your own Tile; null when it isn't installed. */
     onOpenTileApp: (() -> Unit)? = null,
     /** Signed in to Tile (GitHub build), so [onRing] rings your own Tile with its key. */
-    tileKeySaved: Boolean = false
+    tileKeySaved: Boolean = false,
+    help: FinderHelp = FinderHelp(seen = false, onSeen = {})
 ) {
     val analyzer = remember { AdvancedInterferenceAnalyzer() }
 
@@ -148,54 +152,12 @@ fun FinderScreen(
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Scanning is off.", Modifier.weight(1f))
-                    Button(onClick = onStartScanning) { Text("Start Monitor") }
+                    Button(onClick = onStartScanning) { Text("Start") }
                 }
             }
         }
 
-        if (trackerType.isTracker) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(trackerType.label, style = MaterialTheme.typography.titleMedium)
-                    val silentFor = (finder.nowMs - finder.lastHeardMs) / 1000
-                    if (silentFor >= 5) {
-                        Text(
-                            "Not heard for $silentFor s — it may be out of range or changing its address.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = LevelHigh
-                        )
-                    }
-                    handoffNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                    if (owned && trackerType == TrackerType.TILE && tileKeySaved && onRing != null) {
-                        Button(onClick = onRing, modifier = Modifier.padding(top = 8.dp)) { Text("Ring Tile") }
-                        Text(
-                            "Rings with your Tile account's key for ${com.stpaulmesh.bluepulse.tile.TILE_RING_SECONDS} seconds. " +
-                                "The arrow and the beeps keep working while it rings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else if (owned && trackerType == TrackerType.TILE && onOpenTileApp != null) {
-                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onOpenTileApp) { Text("Ring in Tile app") }
-                            if (onRing != null) OutlinedButton(onClick = onRing) { Text("Try ring here") }
-                        }
-                        Text(
-                            "Your Tile rings from the Tile app, which holds its key. Ring it there, then come back: " +
-                                "the arrow and the beeps keep working while it rings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else if (onRing != null) {
-                        Button(onClick = onRing, modifier = Modifier.padding(top = 8.dp)) { Text("Ring tracker") }
-                        Text(
-                            ringHint(trackerType),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
+        handoffNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
 
         if (favorite != null && linkState != LinkState.OFF) {
             Text(
@@ -209,7 +171,43 @@ fun FinderScreen(
             )
         }
 
-        SignalFinderCards(finder) { roughDistance(analyzer.calculateDistance(it))?.let { d -> "Roughly: $d" } ?: "Distance unknown" }
+        FinderCard(finder, help, distance = { roughDistance(analyzer.calculateDistance(it)) })
+
+        if (trackerType.isTracker && (onRing != null || (owned && trackerType == TrackerType.TILE && onOpenTileApp != null))) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    if (owned && trackerType == TrackerType.TILE && tileKeySaved && onRing != null) {
+                        Button(onClick = onRing) { Text("Ring Tile") }
+                        Text(
+                            "Rings with your Tile account's key for ${com.stpaulmesh.bluepulse.tile.TILE_RING_SECONDS} seconds. " +
+                                "The arrow and the beeps keep working while it rings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (owned && trackerType == TrackerType.TILE && onOpenTileApp != null) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onOpenTileApp) { Text("Ring in Tile app") }
+                            if (onRing != null) OutlinedButton(onClick = onRing) { Text("Try ring here") }
+                        }
+                        Text(
+                            "Your Tile rings from the Tile app, which holds its key. Ring it there, then come back: " +
+                                "the arrow and the beeps keep working while it rings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (onRing != null) {
+                        Button(onClick = onRing) { Text("Ring tracker") }
+                        Text(
+                            ringHint(trackerType),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        FinderDetailCards(finder)
 
         if (favorite != null && favorite.lat != null && favorite.lon != null) {
             Card(Modifier.fillMaxWidth()) {
@@ -233,7 +231,7 @@ fun FinderScreen(
 private fun ringHint(type: TrackerType): String = when (type) {
     TrackerType.TILE ->
         "Tiles only ring for their owner's Tile account. Blue Pulse sends the industry \"play sound\" command, " +
-            "which some trackers accept. If yours stays quiet, follow the arrow and the audio finder. " +
+            "which some trackers accept. If yours stays quiet, follow the arrow and the beeps. " +
             "If it's your own Tile, you can also ring it from the Tile app."
     TrackerType.KEY_FINDER ->
         "Key finders ring when asked over Bluetooth, unless another phone is connected to it. It rings for ${com.stpaulmesh.bluepulse.data.KeyFinders.RING_SECONDS} seconds."

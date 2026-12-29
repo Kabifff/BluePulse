@@ -24,14 +24,15 @@ import com.stpaulmesh.bluepulse.domain.WifiBand
 
 /** Finds a Wi-Fi router or access point the same way: direction sweep, warmer/colder and signal graph. */
 @Composable
-fun WifiFinderScreen(
+internal fun WifiFinderScreen(
     bssid: String,
     ap: WifiAp?,
     connected: Boolean,
     throttled: Boolean,
     onBack: () -> Unit,
     playTone: (Int) -> Unit,
-    stopTone: () -> Unit
+    stopTone: () -> Unit,
+    help: FinderHelp = FinderHelp(seen = false, onSeen = {})
 ) {
     val finder = rememberSignalFinder(
         key = WifiScanner.key(bssid),
@@ -43,22 +44,24 @@ fun WifiFinderScreen(
         staleAfterMs = 45_000 // Android may allow only one Wi-Fi scan every 30 seconds.
     )
     FinderScaffold("Find “${ap?.displayName ?: bssid}”", onBack) {
-        Card(Modifier.fillMaxWidth()) {
+        FinderCard(
+            finder,
+            help,
+            distance = { null }, // Routers' power varies too much to guess one.
+            note = if (connected) "Wi-Fi readings are slow: take about 30 seconds for a full sweep."
+            else "Updates only about every 30 seconds. Walk a few steps, then wait for it to change."
+        )
+
+        if (!connected) {
             Text(
-                if (connected) {
-                    "This is the network this phone is connected to, so the reading updates every few seconds. " +
-                        "Wi-Fi readings come in more slowly than Bluetooth ones: take about 30 seconds for a full sweep."
-                } else {
-                    "Android lets apps scan for Wi-Fi only four times every two minutes, so this reading updates slowly. " +
-                        "Walk a few steps, then wait for it to change." +
-                        (if (throttled) " For live readings, turn off Settings › Developer options › Wi-Fi scan throttling." else "")
-                },
+                "Android lets apps scan for Wi-Fi only four times every two minutes." +
+                    (if (throttled) " For live readings, turn off Settings › Developer options › Wi-Fi scan throttling." else ""),
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(12.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        SignalFinderCards(finder) { "Stronger (closer to 0) means closer" }
+        FinderDetailCards(finder)
 
         ap?.let {
             Card(Modifier.fillMaxWidth()) {

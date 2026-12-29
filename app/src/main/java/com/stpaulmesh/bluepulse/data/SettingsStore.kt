@@ -57,6 +57,10 @@ class SettingsStore(context: Context) {
     private val _dynamicColor = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC, true))
     val dynamicColor: StateFlow<Boolean> = _dynamicColor
 
+    /** The finder's sweep instructions were used once, so they stay folded. */
+    private val _finderHelpSeen = MutableStateFlow(prefs.getBoolean(KEY_FINDER_HELP, false))
+    val finderHelpSeen: StateFlow<Boolean> = _finderHelpSeen
+
     private val _autoReconnect = MutableStateFlow(prefs.getBoolean(KEY_RECONNECT, false))
     val autoReconnect: StateFlow<Boolean> = _autoReconnect
 
@@ -101,6 +105,11 @@ class SettingsStore(context: Context) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(KEY_THEME, mode.name).apply()
         _themeMode.value = mode
+    }
+
+    fun setFinderHelpSeen() {
+        prefs.edit().putBoolean(KEY_FINDER_HELP, true).apply()
+        _finderHelpSeen.value = true
     }
 
     fun setDynamicColor(enabled: Boolean) {
@@ -373,6 +382,7 @@ class SettingsStore(context: Context) {
         private const val KEY_MACROS = "terminal_macros"
         private const val KEY_AUDIO_RULES = "audio_rules"
         private const val KEY_THEME = "theme_mode"
+        private const val KEY_FINDER_HELP = "finder_help_seen"
         private const val KEY_DYNAMIC = "dynamic_color"
         private const val KEY_RECONNECT = "auto_reconnect"
         private const val KEY_TRUSTED = "trusted_devices"

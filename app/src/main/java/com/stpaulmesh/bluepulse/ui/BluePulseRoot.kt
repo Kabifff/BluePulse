@@ -187,7 +187,8 @@ fun BluePulseRoot(
                 onStartLink = { withBluetooth { viewModel.startLink(address) } },
                 onStopLink = viewModel::stopLink,
                 onOpenTileApp = tileApp,
-                tileKeySaved = viewModel.tileAccount.collectAsStateWithLifecycle().value.signedIn
+                tileKeySaved = viewModel.tileAccount.collectAsStateWithLifecycle().value.signedIn,
+                help = FinderHelp(viewModel.finderHelpSeen.collectAsStateWithLifecycle().value, viewModel::setFinderHelpSeen)
             )
         }
 
@@ -257,7 +258,8 @@ fun BluePulseRoot(
                 throttled = wifi.throttled,
                 onBack = { route = "interference" },
                 playTone = viewModel::playTone,
-                stopTone = viewModel::stopTone
+                stopTone = viewModel::stopTone,
+                help = FinderHelp(viewModel.finderHelpSeen.collectAsStateWithLifecycle().value, viewModel::setFinderHelpSeen)
             )
         }
 

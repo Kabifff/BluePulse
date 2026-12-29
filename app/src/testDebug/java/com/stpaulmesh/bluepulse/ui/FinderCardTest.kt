@@ -9,12 +9,15 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
@@ -28,11 +31,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSensor
 
-/** The vibration switch in the finder, against a fake vibrator. */
+/** The finder's main card: the vibration switch (against a fake vibrator), a lost signal, and the instructions. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [30, 35], qualifiers = "w360dp-h1600dp")
-class VibrationFinderTest {
+class FinderCardTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val vibrator: Vibrator
@@ -43,21 +47,25 @@ class VibrationFinderTest {
             compose.activity.getSystemService(Vibrator::class.java)
         }
 
-    private fun show(ageMs: Long, hasVibrator: Boolean = true) {
+    private var helpSaved = false
+
+    private fun show(ageMs: Long, hasVibrator: Boolean = true, helpSeen: Boolean = true) {
         shadowOf(vibrator).setHasVibrator(hasVibrator)
+        shadowOf(compose.activity.getSystemService(SensorManager::class.java))
+            .addSensor(ShadowSensor.newInstance(Sensor.TYPE_ROTATION_VECTOR))
         val heard = System.currentTimeMillis() - ageMs
         compose.setContent {
             val finder = rememberSignalFinder(
                 key = "a", samples = emptyFlow(), initialHistory = { listOf(RssiPoint("a", heard, -60)) },
                 initialRssi = -60, playTone = {}, stopTone = {}, heardMs = heard
             )
-            Column { SignalFinderCards(finder) { "" } }
+            Column { FinderCard(finder, FinderHelp(helpSeen) { helpSaved = true }, distance = { null }) }
         }
         compose.mainClock.autoAdvance = false
     }
 
     private fun flip() {
-        compose.onNodeWithText("Vibration finder").performClick()
+        compose.onNodeWithText("Vibrate").performClick()
         compose.mainClock.advanceTimeBy(200)
     }
 
@@ -93,10 +101,36 @@ class VibrationFinderTest {
         assertTrue(lastBuzz() == 0L)
     }
 
+    @Test fun lostSignalSaysSoInsteadOfWarmerOrColder() {
+        show(ageMs = 60_000)
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("Not heard for", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Steady", substring = true).assertDoesNotExist()
+    }
+
+    private val instructions get() = compose.onNodeWithText("Hold the phone upright", substring = true)
+
+    @Test fun instructionsShowTheFirstTime() {
+        show(ageMs = 0, helpSeen = false)
+        instructions.assertIsDisplayed()
+        compose.onNodeWithText("Start sweep").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        assertTrue(helpSaved)
+        instructions.assertIsDisplayed() // still there to follow during that first sweep
+    }
+
+    @Test fun instructionsStayFoldedAfterThat() {
+        show(ageMs = 0)
+        instructions.assertDoesNotExist()
+        compose.onNodeWithContentDescription("How to sweep").performClick()
+        compose.mainClock.advanceTimeBy(200)
+        instructions.assertIsDisplayed()
+    }
+
     @Test fun hiddenWithoutAVibrator() {
         show(ageMs = 0, hasVibrator = false)
         compose.mainClock.advanceTimeBy(100)
-        compose.onNodeWithText("Vibration finder").assertDoesNotExist()
-        compose.onNodeWithText("Audio finder").assertIsDisplayed()
+        compose.onNodeWithText("Vibrate").assertDoesNotExist()
+        compose.onNodeWithText("Beep").assertIsDisplayed()
     }
 }
