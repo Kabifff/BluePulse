@@ -127,10 +127,21 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | Make the phone discoverable | ✓ | |
 | Bluetooth chip info: Bluetooth 5 PHYs, extended advertising, LE Audio / Auracast, estimated version | ✓ | |
 | Quick Settings tile to start or stop monitoring | ✓ | |
+| Save settings, favorites and trackers to a file, and restore them on another phone | ✓ | |
 
 Some things these apps do aren't possible here. Since Android 13, apps can't turn Bluetooth off, so there is no "turn Bluetooth off when nothing's connected". Ear detection reads AirPods' own Bluetooth broadcasts; that format comes from open-source research, not from Apple, so it may be wrong for some models. Auto-connect on Bluetooth-on only works while Blue Pulse is running, because Android doesn't tell closed apps. The tile and the Connect button work any time.
 
 See [docs/BLUETOOTH_APP_RESEARCH.md](docs/BLUETOOTH_APP_RESEARCH.md) for the 50 apps these features came from.
+
+### Moving to a new phone (Android)
+
+Android 11 and older can't copy Blue Pulse's data to a new phone, so use a backup file; it works on every version.
+
+1. On the old phone, **Settings › Backup › Save backup…**, and pick where to put the file.
+2. Move the file to the new phone (USB, SD card, Bluetooth…).
+3. On the new phone, **Settings › Backup › Restore…**, pick the file, check what's in it, and tap **Restore**.
+
+The file holds your settings, favorites, own trackers, trusted devices, safe places, terminal macros, volume rules, tracker history and found trackers. Restoring replaces the settings and adds the rest to what's already on the phone. Connection history, battery history, the scan log, Tile keys and the **Updates from GitHub** switch are left out. The file isn't encrypted and has places in it, so keep it private.
 
 ### Broadcasting (Android)
 
@@ -291,6 +302,6 @@ shared/bluetooth_names.json  company, service and characteristic names used by b
 - The GitHub build only goes online if you turn on updates (then only to github.com) or sign in to Tile (then only to Tile's account server, once). The store build (F-Droid / Google Play) has no internet permission at all.
 - Android only lists nearby Wi-Fi networks to apps allowed to use Location, and only while Location is on, so the Interference screen asks for it. Windows 11 24H2 and later likewise need Location services turned on (Settings › Privacy & security › Location, including "Let desktop apps access your location") before they list Wi-Fi networks. Blue Pulse doesn't use either to find where you are.
 - Android allows apps four Wi-Fi scans every two minutes, so finding a Wi-Fi router other than the one you're connected to updates slowly. Turning off Developer options › Wi-Fi scan throttling makes it live.
-- Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and none of your scan, location or device data ever leaves the phone. That includes Google backups: Blue Pulse keeps its data out of them, so a new phone only gets your favorites and settings when you copy them straight from the old one (Android 12+).
+- Location is only taken from Android's last known fix; Blue Pulse never turns on GPS by itself, and none of your scan, location or device data leaves the phone unless you export or back it up yourself. That includes Google backups: Blue Pulse keeps its data out of them, so a new phone only gets your favorites and settings when you copy them straight from the old one (Android 12+) or restore a backup file.
 - Distance is a rough estimate from signal strength (assumes −59 dBm at 1 m). Walls, bodies and antennas change it a lot.
 - Tracker alerts are a helpful hint, not a guarantee: trackers that change their address often can slip past.

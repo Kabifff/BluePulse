@@ -217,6 +217,26 @@ object ScanManager {
         refreshFavorite(address)
     }
 
+    /** After a restore: shows the restored names and trust on devices already in the list, and drops alerts about your own. */
+    fun onSettingsRestored() {
+        records.keys.forEach { address ->
+            val fav = settings.favorite(address)
+            val trusted = settings.isTrusted(address)
+            records.computeIfPresent(address) { _, r ->
+                r.copy(
+                    isFavorite = fav != null, nickname = fav?.nickname, isTrusted = trusted,
+                    possibleFollower = r.possibleFollower && fav?.owned != true
+                )
+            }
+        }
+        settings.favorites.value.filterValues { it.owned }.keys.forEach {
+            followerAlerts.remove(it)
+            notifiedFollowers.remove(it)
+        }
+        if (_state.value.isScanning) KeyFinders.startWatching()
+        publish()
+    }
+
     /**
      * Signal strength read over a direct connection (see [LinkRssiMonitor]). A tracker that's
      * connected to a phone often stops advertising, so this keeps the finder going.

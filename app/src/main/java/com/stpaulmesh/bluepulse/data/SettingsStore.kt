@@ -14,6 +14,7 @@ import com.stpaulmesh.bluepulse.domain.SafePlace
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -44,14 +45,51 @@ data class Macro(val label: String, val value: String, val hex: Boolean = false)
  */
 data class AudioRule(val volumePercent: Int? = null, val resumePlayback: Boolean = false)
 
+internal fun Favorite.toJson(): JSONObject = JSONObject().apply {
+    nickname?.let { put("nickname", it) }
+    put("lastSeenMs", lastSeenMs)
+    lat?.let { put("lat", it) }
+    lon?.let { put("lon", it) }
+    if (owned) put("owned", true)
+    trackerType?.let { put("trackerType", it) }
+    battery?.let { put("battery", it) }
+    if (watch) put("watch", true)
+}
+
+internal fun favoriteFromJson(o: JSONObject) = Favorite(
+    nickname = o.optString("nickname").takeIf { it.isNotEmpty() },
+    lastSeenMs = o.optLong("lastSeenMs"),
+    lat = if (o.has("lat")) o.getDouble("lat") else null,
+    lon = if (o.has("lon")) o.getDouble("lon") else null,
+    owned = o.optBoolean("owned"),
+    trackerType = o.optString("trackerType").takeIf { it.isNotEmpty() },
+    battery = o.optString("battery").takeIf { it.isNotEmpty() },
+    watch = o.optBoolean("watch")
+)
+
+internal fun SafePlace.toJson(): JSONObject =
+    JSONObject().put("name", name).put("lat", lat).put("lon", lon).put("radius", radiusM)
+
+internal fun safePlaceFromJson(o: JSONObject) =
+    SafePlace(o.optString("name"), o.getDouble("lat"), o.getDouble("lon"), o.optInt("radius", SafePlace.DEFAULT_RADIUS_M))
+
+internal fun Macro.toJson(): JSONObject = JSONObject().put("label", label).put("value", value).put("hex", hex)
+
+internal fun macroFromJson(o: JSONObject) = Macro(o.optString("label"), o.optString("value"), o.optBoolean("hex"))
+
+internal fun AudioRule.toJson(): JSONObject = JSONObject().apply {
+    volumePercent?.let { put("volume", it) }
+    put("resume", resumePlayback)
+}
+
+internal fun audioRuleFromJson(o: JSONObject) =
+    AudioRule(if (o.has("volume")) o.getInt("volume") else null, o.optBoolean("resume"))
+
 /** Small persistent settings: theme, alerts, favorites and the trusted-device list. */
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("bluepulse_settings", Context.MODE_PRIVATE)
 
-    private val _themeMode = MutableStateFlow(
-        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name)!!) }
-            .getOrDefault(ThemeMode.SYSTEM)
-    )
+    private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<ThemeMode> = _themeMode
 
     private val _dynamicColor = MutableStateFlow(prefs.getBoolean(KEY_DYNAMIC, true))
@@ -134,19 +172,16 @@ class SettingsStore(context: Context) {
     @Synchronized
     fun removeSafePlace(place: SafePlace) = saveSafePlaces(_safePlaces.value - place)
 
+    private fun safePlacesJson(list: List<SafePlace>) = JSONArray(list.map { it.toJson() }).toString()
+
     private fun saveSafePlaces(list: List<SafePlace>) {
-        val arr = org.json.JSONArray()
-        list.forEach { p -> arr.put(JSONObject().put("name", p.name).put("lat", p.lat).put("lon", p.lon).put("radius", p.radiusM)) }
-        prefs.edit().putString(KEY_SAFE_PLACES, arr.toString()).apply()
+        prefs.edit().putString(KEY_SAFE_PLACES, safePlacesJson(list)).apply()
         _safePlaces.value = list
     }
 
     private fun loadSafePlaces(): List<SafePlace> = runCatching {
-        val arr = org.json.JSONArray(prefs.getString(KEY_SAFE_PLACES, "[]")!!)
-        (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            SafePlace(o.optString("name"), o.getDouble("lat"), o.getDouble("lon"), o.optInt("radius", SafePlace.DEFAULT_RADIUS_M))
-        }
+        val arr = JSONArray(prefs.getString(KEY_SAFE_PLACES, "[]")!!)
+        (0 until arr.length()).map { safePlaceFromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
     @Synchronized
@@ -154,19 +189,16 @@ class SettingsStore(context: Context) {
         val list = _macros.value.toMutableList()
         while (list.size <= index) list.add(Macro("", ""))
         list[index] = macro ?: Macro("", "")
-        val arr = org.json.JSONArray()
-        list.forEach { m -> arr.put(JSONObject().put("label", m.label).put("value", m.value).put("hex", m.hex)) }
-        prefs.edit().putString(KEY_MACROS, arr.toString()).apply()
+        prefs.edit().putString(KEY_MACROS, macrosJson(list)).apply()
         _macros.value = list
     }
 
+    private fun macrosJson(list: List<Macro>) = JSONArray(list.map { it.toJson() }).toString()
+
     private fun loadMacros(): List<Macro> {
         val stored = runCatching {
-            val arr = org.json.JSONArray(prefs.getString(KEY_MACROS, null) ?: return@runCatching null)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                Macro(o.optString("label"), o.optString("value"), o.optBoolean("hex"))
-            }
+            val arr = JSONArray(prefs.getString(KEY_MACROS, null) ?: return@runCatching null)
+            (0 until arr.length()).map { macroFromJson(arr.getJSONObject(it)) }
         }.getOrNull()
         return stored ?: List(MACRO_COUNT) { Macro("", "") }
     }
@@ -177,23 +209,15 @@ class SettingsStore(context: Context) {
     fun setAudioRule(address: String, rule: AudioRule?) {
         val map = _audioRules.value.toMutableMap()
         if (rule == null || (rule.volumePercent == null && !rule.resumePlayback)) map.remove(address) else map[address] = rule
-        val root = JSONObject()
-        map.forEach { (addr, r) ->
-            root.put(addr, JSONObject().apply {
-                r.volumePercent?.let { put("volume", it) }
-                put("resume", r.resumePlayback)
-            })
-        }
-        prefs.edit().putString(KEY_AUDIO_RULES, root.toString()).apply()
+        prefs.edit().putString(KEY_AUDIO_RULES, audioRulesJson(map)).apply()
         _audioRules.value = map
     }
 
+    private fun audioRulesJson(map: Map<String, AudioRule>) = JSONObject(map.mapValues { it.value.toJson() }).toString()
+
     private fun loadAudioRules(): Map<String, AudioRule> = runCatching {
         val root = JSONObject(prefs.getString(KEY_AUDIO_RULES, "{}")!!)
-        root.keys().asSequence().associateWith { addr ->
-            val o = root.getJSONObject(addr)
-            AudioRule(if (o.has("volume")) o.getInt("volume") else null, o.optBoolean("resume"))
-        }
+        root.keys().asSequence().associateWith { audioRuleFromJson(root.getJSONObject(it)) }
     }.getOrDefault(emptyMap())
 
     fun isTrusted(address: String): Boolean = address in trusted
@@ -262,46 +286,116 @@ class SettingsStore(context: Context) {
         saveFavorites(_favorites.value + (address to updated))
     }
 
+    private fun favoritesJson(map: Map<String, Favorite>) = JSONObject(map.mapValues { it.value.toJson() }).toString()
+
     private fun saveFavorites(map: Map<String, Favorite>) {
-        val root = JSONObject()
-        map.forEach { (addr, f) ->
-            root.put(addr, JSONObject().apply {
-                f.nickname?.let { put("nickname", it) }
-                put("lastSeenMs", f.lastSeenMs)
-                f.lat?.let { put("lat", it) }
-                f.lon?.let { put("lon", it) }
-                if (f.owned) put("owned", true)
-                f.trackerType?.let { put("trackerType", it) }
-                f.battery?.let { put("battery", it) }
-                if (f.watch) put("watch", true)
-            })
-        }
-        prefs.edit().putString(KEY_FAVORITES, root.toString()).apply()
+        prefs.edit().putString(KEY_FAVORITES, favoritesJson(map)).apply()
         _favorites.value = map
     }
 
     private fun loadFavorites(): Map<String, Favorite> = runCatching {
         val root = JSONObject(prefs.getString(KEY_FAVORITES, "{}")!!)
-        root.keys().asSequence().associateWith { addr ->
-            val o = root.getJSONObject(addr)
-            Favorite(
-                nickname = o.optString("nickname").takeIf { it.isNotEmpty() },
-                lastSeenMs = o.optLong("lastSeenMs"),
-                lat = if (o.has("lat")) o.getDouble("lat") else null,
-                lon = if (o.has("lon")) o.getDouble("lon") else null,
-                owned = o.optBoolean("owned"),
-                trackerType = o.optString("trackerType").takeIf { it.isNotEmpty() },
-                battery = o.optString("battery").takeIf { it.isNotEmpty() },
-                watch = o.optBoolean("watch")
-            )
-        }
+        root.keys().asSequence().associateWith { favoriteFromJson(root.getJSONObject(it)) }
     }.getOrDefault(emptyMap())
 
+    private fun loadThemeMode(): ThemeMode =
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, ThemeMode.SYSTEM.name)!!) }.getOrDefault(ThemeMode.SYSTEM)
+
+    // Backup and restore (see BackupCodec)
+
+    /**
+     * Everything here that goes in a backup file. The GitHub updater's switch stays out: a file must never
+     * be what lets Blue Pulse go online.
+     */
+    @Synchronized
+    fun forBackup(): BackupData = BackupData(
+        settings = mapOf(
+            KEY_THEME to _themeMode.value.name,
+            KEY_DYNAMIC to _dynamicColor.value,
+            KEY_RECONNECT to _autoReconnect.value,
+            KEY_ALERT_FAV to _alertFavorites.value,
+            KEY_ALERT_NEW to _alertNewDevices.value,
+            KEY_ALERT_LEFT to _alertLeftBehind.value,
+            hidLayout.key to hidLayout.value.joinToString(","),
+            autoConnectOrder.key to autoConnectOrder.value.joinToString(",")
+        ) + boolPrefs.associate { it.key to it.value } + intPrefs.associate { it.key to it.value },
+        favorites = _favorites.value,
+        trusted = trusted,
+        safePlaces = _safePlaces.value,
+        macros = _macros.value,
+        audioRules = _audioRules.value
+    )
+
+    /**
+     * Puts a backup's settings in place and adds its devices and places to the ones already here; nothing
+     * on this phone is removed. All of it is written in one go. False if the phone couldn't save it.
+     */
+    @Synchronized
+    fun restore(b: BackupData): Boolean {
+        val edit = prefs.edit()
+        b.settings.forEach { (key, v) ->
+            when (v) {
+                is Boolean -> edit.putBoolean(key, v)
+                is Int -> edit.putInt(key, v)
+                is String -> edit.putString(key, v)
+            }
+        }
+        val favorites = _favorites.value + b.favorites.mapValues { (address, f) -> f.mergedWith(_favorites.value[address]) }
+        val macros = (0 until maxOf(b.macros.size, _macros.value.size)).map { i ->
+            b.macros.getOrNull(i)?.takeIf { it.value.isNotEmpty() } ?: _macros.value.getOrNull(i) ?: Macro("", "")
+        }
+        val saved = edit
+            .putString(KEY_FAVORITES, favoritesJson(favorites))
+            .putStringSet(KEY_TRUSTED, trusted + b.trusted)
+            .putString(KEY_SAFE_PLACES, safePlacesJson((_safePlaces.value + b.safePlaces).distinct()))
+            .putString(KEY_MACROS, macrosJson(macros))
+            .putString(KEY_AUDIO_RULES, audioRulesJson(_audioRules.value + b.audioRules))
+            .commit()
+        reload()
+        return saved
+    }
+
+    /** The backup's names win; where and when the device was last seen comes from whichever is newer. */
+    private fun Favorite.mergedWith(here: Favorite?): Favorite {
+        if (here == null) return this
+        val (newer, older) = if (here.lastSeenMs > lastSeenMs) here to this else this to here
+        val place = if (newer.lat != null && newer.lon != null) newer else older
+        return Favorite(
+            nickname = nickname ?: here.nickname,
+            lastSeenMs = newer.lastSeenMs,
+            lat = place.lat,
+            lon = place.lon,
+            owned = owned || here.owned,
+            trackerType = trackerType ?: here.trackerType,
+            battery = newer.battery ?: older.battery,
+            watch = watch || here.watch
+        )
+    }
+
+    private fun reload() {
+        _themeMode.value = loadThemeMode()
+        _dynamicColor.value = prefs.getBoolean(KEY_DYNAMIC, true)
+        _autoReconnect.value = prefs.getBoolean(KEY_RECONNECT, false)
+        _alertFavorites.value = prefs.getBoolean(KEY_ALERT_FAV, true)
+        _alertNewDevices.value = prefs.getBoolean(KEY_ALERT_NEW, false)
+        _alertLeftBehind.value = prefs.getBoolean(KEY_ALERT_LEFT, false)
+        trusted = prefs.getStringSet(KEY_TRUSTED, emptySet())!!.toSet()
+        _favorites.value = loadFavorites()
+        _safePlaces.value = loadSafePlaces()
+        _macros.value = loadMacros()
+        _audioRules.value = loadAudioRules()
+        boolPrefs.forEach { it.reload() }
+        intPrefs.forEach { it.reload() }
+        hidLayout.reload()
+        autoConnectOrder.reload()
+    }
+
     /** A saved on/off setting that the UI can watch. */
-    inner class BoolPref(private val key: String, default: Boolean) {
+    inner class BoolPref(internal val key: String, private val default: Boolean) {
         private val flow = MutableStateFlow(prefs.getBoolean(key, default))
         val state: StateFlow<Boolean> = flow
         val value: Boolean get() = flow.value
+        internal fun reload() { flow.value = prefs.getBoolean(key, default) }
         fun set(v: Boolean) {
             prefs.edit().putBoolean(key, v).apply()
             flow.value = v
@@ -309,10 +403,11 @@ class SettingsStore(context: Context) {
     }
 
     /** A saved number setting that the UI can watch. */
-    inner class IntPref(private val key: String, default: Int) {
+    inner class IntPref(internal val key: String, private val default: Int) {
         private val flow = MutableStateFlow(prefs.getInt(key, default))
         val state: StateFlow<Int> = flow
         val value: Int get() = flow.value
+        internal fun reload() { flow.value = prefs.getInt(key, default) }
         fun set(v: Int) {
             prefs.edit().putInt(key, v).apply()
             flow.value = v
@@ -320,8 +415,10 @@ class SettingsStore(context: Context) {
     }
 
     /** A saved ordered list of strings (like Bluetooth addresses) that the UI can watch. */
-    inner class StringListPref(private val key: String) {
-        private val flow = MutableStateFlow(prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() })
+    inner class StringListPref(internal val key: String) {
+        private val flow = MutableStateFlow(load())
+        private fun load() = prefs.getString(key, "").orEmpty().split(',').filter { it.isNotBlank() }
+        internal fun reload() { flow.value = load() }
         val state: StateFlow<List<String>> = flow
         val value: List<String> get() = flow.value
         fun set(v: List<String>) {
@@ -363,6 +460,12 @@ class SettingsStore(context: Context) {
     /** Warn once when a Bluetooth device's battery drops below [lowBatteryPercent]. */
     val lowBatteryAlert = BoolPref("low_battery_alert", true)
     val lowBatteryPercent = IntPref("low_battery_percent", 20)
+
+    // A setting added above belongs in one of these, and in BackupCodec's rules, to be backed up.
+    private val boolPrefs = listOf(
+        scanLogEnabled, autoConnectPreferHigher, autoConnectOnBluetoothOn, earbudsPopup, earDetection, lowBatteryAlert
+    )
+    private val intPrefs = listOf(scanLogDays, autoConnectWaitSec, autoConnectRounds, lowBatteryPercent)
 
     companion object {
         const val MACRO_COUNT = 6
