@@ -11,9 +11,9 @@ package com.stpaulmesh.bluepulse.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +55,7 @@ import com.stpaulmesh.bluepulse.domain.MakerApp
 import com.stpaulmesh.bluepulse.domain.MakerApps
 import com.stpaulmesh.bluepulse.domain.TrackerBattery
 import com.stpaulmesh.bluepulse.domain.TrackerType
+import com.stpaulmesh.bluepulse.domain.roughDistance
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
 import java.text.DateFormat
 import java.util.Date
@@ -152,7 +153,7 @@ fun TrackersScreen(
                                 append(" • ")
                                 append(
                                     when {
-                                        live != null -> "nearby now, ${live.rssi} dBm, ~${live.estimatedDistanceMeters} m"
+                                        live != null -> listOfNotNull("nearby now", "${live.rssi} dBm", roughDistance(live.estimatedDistanceMeters)).joinToString(", ")
                                         linked -> "connected to this phone"
                                         fav.lastSeenMs > 0 -> "last seen ${fmt.format(Date(fav.lastSeenMs))}"
                                         else -> "not seen yet"
@@ -230,8 +231,12 @@ fun TrackersScreen(
                             else if (d.address == closest) Badge("Closest", MaterialTheme.colorScheme.primary)
                         }
                         Text(
-                            "${d.address} • ${d.rssi} dBm • ~${d.estimatedDistanceMeters} m" +
-                                (d.battery?.let { " • battery ${it.label.lowercase()}" } ?: ""),
+                            listOfNotNull(
+                                d.address,
+                                "${d.rssi} dBm",
+                                roughDistance(d.estimatedDistanceMeters),
+                                d.battery?.let { "battery ${it.label.lowercase()}" }
+                            ).joinToString(" • "),
                             style = MaterialTheme.typography.bodySmall
                         )
                         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

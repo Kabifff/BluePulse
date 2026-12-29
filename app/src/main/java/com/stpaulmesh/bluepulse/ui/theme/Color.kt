@@ -9,18 +9,45 @@
  */
 package com.stpaulmesh.bluepulse.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-val PulseBlue80 = Color(0xFF9ECAFF)
-val PulseSlate80 = Color(0xFFBBC7DB)
-val PulseCyan80 = Color(0xFF7DD3F0)
+/** Colors with a meaning of their own, outside Material's scheme. Each set is readable as text on its theme's cards. */
+@Immutable
+data class PulseColors(val low: Color, val medium: Color, val high: Color, val severe: Color, val tracker: Color)
 
-val PulseBlue40 = Color(0xFF1565C0)
-val PulseSlate40 = Color(0xFF535F70)
-val PulseCyan40 = Color(0xFF00838F)
+val DarkPulseColors = PulseColors(
+    low = Color(0xFF8BD08E),
+    medium = Color(0xFFFFCA28),
+    high = Color(0xFFFFB074),
+    severe = Color(0xFFFFA39B),
+    tracker = Color(0xFFE1A8EA)
+)
 
-val LevelLow = Color(0xFF43A047)
-val LevelMedium = Color(0xFFF9A825)
-val LevelHigh = Color(0xFFEF6C00)
-val LevelSevere = Color(0xFFE53935)
-val TrackerAccent = Color(0xFFAB47BC)
+val LightPulseColors = PulseColors(
+    low = Color(0xFF1B5E20),
+    medium = Color(0xFF6B4700),
+    high = Color(0xFF8A3400),
+    severe = Color(0xFF9B1313),
+    tracker = Color(0xFF6A1B7A)
+)
+
+val LocalPulseColors = staticCompositionLocalOf { DarkPulseColors }
+
+val LevelLow: Color @Composable @ReadOnlyComposable get() = LocalPulseColors.current.low
+val LevelMedium: Color @Composable @ReadOnlyComposable get() = LocalPulseColors.current.medium
+val LevelHigh: Color @Composable @ReadOnlyComposable get() = LocalPulseColors.current.high
+val LevelSevere: Color @Composable @ReadOnlyComposable get() = LocalPulseColors.current.severe
+val TrackerAccent: Color @Composable @ReadOnlyComposable get() = LocalPulseColors.current.tracker
+
+/** Vivid versions for dots and icons that sit next to text saying the same thing. Too faint for text itself. */
+val DotLow = Color(0xFF43A047)
+val DotMedium = Color(0xFFF9A825)
+val DotHigh = Color(0xFFEF6C00)
+val DotSevere = Color(0xFFE53935)
+
+/** Background of "Stop" buttons, in every theme. Goes with white text. */
+val StopRed = Color(0xFFC62828)

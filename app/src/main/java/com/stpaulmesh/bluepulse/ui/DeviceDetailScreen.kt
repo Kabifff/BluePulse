@@ -58,7 +58,8 @@ import com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder
 import com.stpaulmesh.bluepulse.decoder.GattValueDecoder
 import com.stpaulmesh.bluepulse.decoder.hexToBytesOrNull
 import com.stpaulmesh.bluepulse.domain.AssignedNumbers
-import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
+import com.stpaulmesh.bluepulse.domain.roughDistance
+import com.stpaulmesh.bluepulse.ui.theme.DotHigh
 import com.stpaulmesh.bluepulse.ui.theme.LevelLow
 import com.stpaulmesh.bluepulse.ui.theme.MonoStyle
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
@@ -99,7 +100,7 @@ fun DeviceDetailScreen(
                             Icon(
                                 if (d.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = if (d.isFavorite) "Remove from favorites" else "Add to favorites",
-                                tint = if (d.isFavorite) LevelHigh else MaterialTheme.colorScheme.onSurface
+                                tint = if (d.isFavorite) DotHigh else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -157,7 +158,7 @@ fun DeviceDetailScreen(
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("${d.rssi} dBm  •  ~${d.estimatedDistanceMeters} m", style = MaterialTheme.typography.titleLarge)
+                    Text(listOfNotNull("${d.rssi} dBm", roughDistance(d.estimatedDistanceMeters)).joinToString("  •  "), style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(4.dp))
                     if (d.nickname != null && d.name != null) Text("Advertised name: ${d.name}")
                     Text("MAC: ${d.address}")
