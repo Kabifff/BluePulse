@@ -152,7 +152,7 @@ Phones can't measure the angle a Bluetooth signal arrives from, but your body ca
 
 ### Finding a Tile (or any tracker)
 
-Open **Trackers**, then tap **Find (arrow)** on the tracker. Sweep in a circle as described above and walk where the arrow points. The audio finder beeps higher as you get closer, and the vibration finder buzzes faster, for when you need to be quiet. **Ring** sends the industry-standard "play sound" command for unwanted trackers. Many trackers only accept it when they're away from their owner. Tiles normally ring only for their owner's Tile account, so an unknown Tile may stay silent. In that case, the arrow and the audio finder are the way to find it. If it's your own Tile, you can also ring it from the Tile app.
+Open **Trackers**, then tap **Find (arrow)** on the tracker. Sweep in a circle as described above and walk where the arrow points. Turn on **Beep** to hear a tone that gets higher as you get closer, or **Vibrate** to feel buzzes that get faster, for when you need to be quiet. **Ring** sends the industry-standard "play sound" command for unwanted trackers. Many trackers only accept it when they're away from their owner. Tiles normally ring only for their owner's Tile account, so an unknown Tile may stay silent. In that case, the arrow and the beeps are the way to find it. If it's your own Tile, you can also ring it from the Tile app.
 
 Trackers change their Bluetooth address now and then for privacy. If the tracker goes quiet and the same kind of tracker appears at a similar signal strength, the finder switches to the new address and tells you.
 

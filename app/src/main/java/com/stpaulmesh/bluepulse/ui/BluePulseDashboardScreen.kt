@@ -458,13 +458,13 @@ private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
 internal const val BADGE_TINT = 0.16f
 
 @Composable
-fun Badge(text: String, color: Color) {
+fun Badge(text: String, color: Color, large: Boolean = false) {
     Surface(color = color.copy(alpha = BADGE_TINT), shape = RoundedCornerShape(50)) {
         Text(
             text,
             color = color,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+            style = if (large) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelSmall,
+            modifier = if (large) Modifier.padding(horizontal = 12.dp, vertical = 6.dp) else Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }
 }

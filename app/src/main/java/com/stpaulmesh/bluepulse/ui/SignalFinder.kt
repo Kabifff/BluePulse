@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,19 +28,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -50,6 +54,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +66,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -91,7 +96,15 @@ private const val MAX_POINTS = 600
 
 /** What both finders (Bluetooth and Wi-Fi) keep while you look for something: sweep, trend and signal history. */
 @Stable
-internal class SignalFinderState(val sensor: HeadingSensor, val vibrator: FinderVibrator, initialHistory: List<RssiPoint>, initialRssi: Int?, heardMs: Long) {
+internal class SignalFinderState(
+    val sensor: HeadingSensor,
+    val vibrator: FinderVibrator,
+    initialHistory: List<RssiPoint>,
+    initialRssi: Int?,
+    heardMs: Long,
+    /** With no reading for this long, the signal counts as lost. */
+    val staleAfterMs: Long
+) {
     private val estimator = DirectionEstimator(binCount = BINS)
     private val trend = SignalTrend()
 
@@ -155,7 +168,7 @@ internal fun rememberSignalFinder(
     staleAfterMs: Long = VibrationPulse.STALE_MS
 ): SignalFinderState {
     val context = LocalContext.current
-    val finder = remember { SignalFinderState(HeadingSensor(context), FinderVibrator(context), initialHistory(), initialRssi, heardMs) }
+    val finder = remember { SignalFinderState(HeadingSensor(context), FinderVibrator(context), initialHistory(), initialRssi, heardMs, staleAfterMs) }
 
     // Sensors on while this screen is visible; keep portrait so the arrow matches the screen.
     DisposableEffect(Unit) {
@@ -234,113 +247,165 @@ internal fun FinderScaffold(title: String, onBack: () -> Unit, content: @Composa
     }
 }
 
-/** The direction pointer, the signal with its distance and trend, the radar and the audio and vibration finders. */
-@Composable
-internal fun SignalFinderCards(finder: SignalFinderState, distance: (Int) -> String) {
-    DirectionCard(finder)
-    SignalCard(finder, distance)
-    finder.latestRssi?.let { DeviceProximityRadar(rssi = it) }
-    EyesFreeCard(finder)
-}
+/** Whether the sweep instructions have been used once, so they needn't show again. */
+internal class FinderHelp(val seen: Boolean, val onSeen: () -> Unit)
 
+/**
+ * Everything you need while walking, in one card that fits a phone screen: distance, warmer/colder,
+ * the arrow, the sweep buttons, and the beeps and vibration.
+ * [distance] puts a reading into words; null shows the reading itself.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DirectionCard(finder: SignalFinderState) {
+internal fun FinderCard(finder: SignalFinderState, help: FinderHelp, distance: (Int) -> String?, note: String? = null) {
     val heading by finder.sensor.heading.collectAsStateWithLifecycle()
     val fix = finder.fix
+    // Stays open through the first sweep, then only opens when asked for.
+    var helpOpen by rememberSaveable { mutableStateOf(!help.seen) }
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Direction", style = MaterialTheme.typography.titleMedium)
+        Column(
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ReadingRow(finder, distance)
+            note?.let {
+                Text(it, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (!finder.sensor.available) {
                 Text(
-                    "This phone has no compass/rotation sensor, so the direction pointer can't work. Use Warmer/Colder below.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 8.dp)
+                    "This phone has no compass/rotation sensor, so the direction pointer can't work. Walk around and follow Warmer / Colder instead.",
+                    style = MaterialTheme.typography.bodyMedium
                 )
             } else {
                 DirectionPointer(fix = fix, heading = heading, covered = finder.covered)
-                Text(directionHint(fix, heading, finder.sweeping), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                fix?.let {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // As wide as the help button, so the text stays centered under the arrow.
+                    Spacer(Modifier.width(48.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            directionHint(fix, heading, finder.sweeping),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                        fix?.let {
+                            Text(
+                                "Confidence: ${it.confidence.label}, ${(it.coverage * 100).roundToInt()}% swept",
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                    IconButton(onClick = { helpOpen = !helpOpen }) {
+                        Icon(
+                            Icons.Filled.Info,
+                            contentDescription = if (helpOpen) "Hide how to sweep" else "How to sweep",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (helpOpen) {
                     Text(
-                        "Confidence: ${it.confidence.label} (${it.spreadDb.roundToInt()} dB difference, ${(it.coverage * 100).roundToInt()}% of circle)",
-                        style = MaterialTheme.typography.bodySmall
+                        "Hold the phone upright against your chest and turn slowly in a full circle (about 10 seconds). " +
+                            "Your body blocks the signal from behind, so the arrow settles where it's strongest. " +
+                            "Walk a few steps that way and sweep again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(Modifier.padding(top = 4.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { finder.startSweep(); help.onSeen() }, modifier = Modifier.weight(1f)) {
+                        Text(if (fix == null) "Start sweep" else "New sweep")
+                    }
+                    if (finder.sweeping) {
+                        OutlinedButton(onClick = { finder.sweeping = false }, modifier = Modifier.weight(1f)) { Text("Hold arrow") }
+                    } else if (fix != null) {
+                        OutlinedButton(onClick = { finder.sweeping = true }, modifier = Modifier.weight(1f)) { Text("Keep refining") }
+                    }
+                }
+            }
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                FinderChip("Beep", finder.audioOn) { finder.audioOn = it }
+                if (finder.vibrator.available) FinderChip("Vibrate", finder.vibrateOn) { finder.vibrateOn = it }
+            }
+            val feedback = listOfNotNull(
+                "Beeps get higher as you get closer.".takeIf { finder.audioOn },
+                "Buzzes get faster as you get closer, and stop if the signal is lost. The screen stays on.".takeIf { finder.vibrateOn }
+            )
+            if (feedback.isNotEmpty()) {
                 Text(
-                    "Hold the phone upright against your chest, screen facing you, and turn slowly in a full circle " +
-                        "(about 10 seconds). Your body blocks the signal from behind, so the arrow settles on the " +
-                        "direction you face when it's strongest. Walk a few steps that way and sweep again.",
+                    feedback.joinToString(" "),
+                    Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = finder::startSweep) { Text(if (fix == null) "Start sweep" else "New sweep") }
-                    if (finder.sweeping) OutlinedButton(onClick = { finder.sweeping = false }) { Text("Hold arrow") }
-                    else if (fix != null) OutlinedButton(onClick = { finder.sweeping = true }) { Text("Keep refining") }
-                }
+            }
+        }
+    }
+}
+
+/** Distance and signal on the left, warmer/colder on the right. */
+@Composable
+private fun ReadingRow(finder: SignalFinderState, distance: (Int) -> String?) {
+    val rssi = finder.latestRssi
+    val quietMs = finder.nowMs - finder.lastHeardMs
+    val quiet = quietMs > finder.staleAfterMs
+    val words = rssi?.let(distance)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                when {
+                    rssi == null -> "No signal yet"
+                    words != null -> words.replaceFirstChar { it.uppercase() }
+                    else -> "$rssi dBm"
+                },
+                style = MaterialTheme.typography.headlineSmall
+            )
+            if (quiet) {
+                Text("Not heard for ${quietMs / 1000} s. It may be out of range.", style = MaterialTheme.typography.bodySmall, color = LevelHigh)
+            } else if (words != null) {
+                Text("$rssi dBm", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        // An old reading is neither warmer nor colder.
+        if (rssi != null && !quiet) {
+            when (finder.trendNow) {
+                Trend.WARMER -> Badge("▲ Warmer", LevelHigh, large = true)
+                Trend.COLDER -> Badge("▼ Colder", MaterialTheme.colorScheme.primary, large = true)
+                Trend.STEADY -> Badge("• Steady", MaterialTheme.colorScheme.onSurfaceVariant, large = true)
             }
         }
     }
 }
 
 @Composable
-private fun SignalCard(finder: SignalFinderState, distance: (Int) -> String) {
-    val rssi = finder.latestRssi
+private fun FinderChip(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    FilterChip(
+        selected = on,
+        onClick = { onChange(!on) },
+        label = { Text(label) },
+        leadingIcon = if (on) {
+            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+        } else null
+    )
+}
+
+/** The last minute as a graph, and the proximity radar: for a closer look, below the [FinderCard]. */
+@Composable
+internal fun FinderDetailCards(finder: SignalFinderState) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(rssi?.let { "$it dBm" } ?: "No signal yet", style = MaterialTheme.typography.headlineMedium)
-                    rssi?.let { Text(distance(it), style = MaterialTheme.typography.bodyMedium) }
-                }
-                val trendColor = when (finder.trendNow) {
-                    Trend.WARMER -> LevelHigh
-                    Trend.COLDER -> MaterialTheme.colorScheme.primary
-                    Trend.STEADY -> MaterialTheme.colorScheme.onSurfaceVariant
-                }
-                Badge(
-                    when (finder.trendNow) {
-                        Trend.WARMER -> "▲ Warmer"
-                        Trend.COLDER -> "▼ Colder"
-                        Trend.STEADY -> "• Steady"
-                    },
-                    trendColor
-                )
-            }
-            Spacer(Modifier.padding(top = 8.dp))
+            Text("Signal", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.padding(top = 4.dp))
             RssiChart(points = finder.history.toList(), nowMs = finder.nowMs)
         }
     }
-}
-
-@Composable
-private fun EyesFreeCard(finder: SignalFinderState) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FinderSwitch("Audio finder", "Beeps higher as you get closer — keep your eyes free", finder.audioOn) { finder.audioOn = it }
-            if (finder.vibrator.available) {
-                FinderSwitch(
-                    "Vibration finder",
-                    "Buzzes faster as you get closer, and stops if the signal is lost. Keeps the screen on.",
-                    finder.vibrateOn
-                ) { finder.vibrateOn = it }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FinderSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(detail, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, onCheckedChange = null)
-    }
+    finder.latestRssi?.let { DeviceProximityRadar(rssi = it) }
 }
 
 private fun directionHint(fix: DirectionFix?, heading: Float?, sweeping: Boolean): String {
@@ -374,7 +439,7 @@ fun DirectionPointer(fix: DirectionFix?, heading: Float?, covered: BooleanArray)
     }
     val h = heading ?: 0f
 
-    Box(Modifier.size(240.dp).padding(8.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val r = size.minDimension / 2
             val c = Offset(size.width / 2, size.height / 2)

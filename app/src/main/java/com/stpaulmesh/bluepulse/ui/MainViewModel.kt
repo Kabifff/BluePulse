@@ -121,6 +121,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val updatesEnabled: StateFlow<Boolean> = settings.updatesEnabled
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
+    val finderHelpSeen: StateFlow<Boolean> = settings.finderHelpSeen
     val dynamicColor: StateFlow<Boolean> = settings.dynamicColor
     val alertFavorites: StateFlow<Boolean> = settings.alertFavorites
     val alertNewDevices: StateFlow<Boolean> = settings.alertNewDevices
@@ -495,6 +496,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // Settings
     fun setThemeMode(mode: ThemeMode) = settings.setThemeMode(mode)
+    fun setFinderHelpSeen() = settings.setFinderHelpSeen()
     fun setDynamicColor(enabled: Boolean) = settings.setDynamicColor(enabled)
     fun setAlertFavorites(enabled: Boolean) = settings.setAlertFavorites(enabled)
     fun setAlertNewDevices(enabled: Boolean) = settings.setAlertNewDevices(enabled)
