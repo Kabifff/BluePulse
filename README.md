@@ -29,6 +29,7 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Live signal graph | ✓ | ✓ |
 | Proximity radar | ✓ | |
 | Audio finder (beeps higher as you get closer) | ✓ | ✓ |
+| Vibration finder (buzzes faster as you get closer) | ✓ | |
 | Favorites with your own names ("Car keys") | ✓ | ✓ |
 | Last-seen time and location of favorites, open in Maps | ✓ | |
 | Alert when a favorite comes back in range, or when any new device appears | ✓ | ✓ |
@@ -151,7 +152,7 @@ Phones can't measure the angle a Bluetooth signal arrives from, but your body ca
 
 ### Finding a Tile (or any tracker)
 
-Open **Trackers**, then tap **Find (arrow)** on the tracker. Sweep in a circle as described above and walk where the arrow points. The audio finder beeps faster as you get closer. **Ring** sends the industry-standard "play sound" command for unwanted trackers. Many trackers only accept it when they're away from their owner. Tiles normally ring only for their owner's Tile account, so an unknown Tile may stay silent. In that case, the arrow and the audio finder are the way to find it. If it's your own Tile, you can also ring it from the Tile app.
+Open **Trackers**, then tap **Find (arrow)** on the tracker. Sweep in a circle as described above and walk where the arrow points. The audio finder beeps higher as you get closer, and the vibration finder buzzes faster, for when you need to be quiet. **Ring** sends the industry-standard "play sound" command for unwanted trackers. Many trackers only accept it when they're away from their owner. Tiles normally ring only for their owner's Tile account, so an unknown Tile may stay silent. In that case, the arrow and the audio finder are the way to find it. If it's your own Tile, you can also ring it from the Tile app.
 
 Trackers change their Bluetooth address now and then for privacy. If the tracker goes quiet and the same kind of tracker appears at a similar signal strength, the finder switches to the new address and tells you.
 
@@ -261,7 +262,7 @@ app/                         Android app (Kotlin + Jetpack Compose)
     advertiser/  virtual peripheral and beacon broadcaster
     hid/         phone-as-keyboard/mouse (HID device profile)
     service/     foreground scan service, alerts, connection receiver, Quick Settings tile
-    audio/       audio finder tone
+    audio/       audio finder tone, vibration finder
     export/      CSV export
     widget/      home-screen widget
     ui/          screens and theme

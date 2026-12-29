@@ -5,6 +5,7 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <li>Direction pointer: hold the phone against your chest, turn in a circle, and the arrow points at the strongest signal</li>
 <li>Warmer/colder indicator, rough distance, live signal graph and proximity radar</li>
 <li>Audio finder that beeps higher as you get closer</li>
+<li>Vibration finder that buzzes faster as you get closer</li>
 <li>Favorites with your own names, with the last time and place each was seen</li>
 <li>Alerts when a favorite comes back in range, or when any new device appears</li>
 </ul>

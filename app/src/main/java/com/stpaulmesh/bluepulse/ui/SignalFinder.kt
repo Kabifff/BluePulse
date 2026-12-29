@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -59,16 +60,23 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.stpaulmesh.bluepulse.audio.FinderVibrator
 import com.stpaulmesh.bluepulse.data.RssiPoint
 import com.stpaulmesh.bluepulse.domain.DirectionConfidence
 import com.stpaulmesh.bluepulse.domain.DirectionEstimator
 import com.stpaulmesh.bluepulse.domain.DirectionFix
 import com.stpaulmesh.bluepulse.domain.SignalTrend
 import com.stpaulmesh.bluepulse.domain.Trend
+import com.stpaulmesh.bluepulse.domain.VibrationPulse
 import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
 import com.stpaulmesh.bluepulse.ui.theme.LevelLow
 import com.stpaulmesh.bluepulse.ui.theme.LevelMedium
@@ -83,12 +91,13 @@ private const val MAX_POINTS = 600
 
 /** What both finders (Bluetooth and Wi-Fi) keep while you look for something: sweep, trend and signal history. */
 @Stable
-internal class SignalFinderState(val sensor: HeadingSensor, initialHistory: List<RssiPoint>, initialRssi: Int?, heardMs: Long) {
+internal class SignalFinderState(val sensor: HeadingSensor, val vibrator: FinderVibrator, initialHistory: List<RssiPoint>, initialRssi: Int?, heardMs: Long) {
     private val estimator = DirectionEstimator(binCount = BINS)
     private val trend = SignalTrend()
 
     var sweeping by mutableStateOf(false)
     var audioOn by mutableStateOf(false)
+    var vibrateOn by mutableStateOf(false)
     var fix by mutableStateOf<DirectionFix?>(null)
         private set
     var covered by mutableStateOf(BooleanArray(BINS))
@@ -130,7 +139,10 @@ internal class SignalFinderState(val sensor: HeadingSensor, initialHistory: List
     }
 }
 
-/** Follows [key]'s readings from [samples] while the screen is open, with the compass and the beeps. */
+/**
+ * Follows [key]'s readings from [samples] while the screen is open, with the compass, the beeps and the vibration.
+ * The vibration stops when there's no reading for [staleAfterMs].
+ */
 @Composable
 internal fun rememberSignalFinder(
     key: String,
@@ -139,10 +151,11 @@ internal fun rememberSignalFinder(
     initialRssi: Int?,
     playTone: (Int) -> Unit,
     stopTone: () -> Unit,
-    heardMs: Long = System.currentTimeMillis()
+    heardMs: Long = System.currentTimeMillis(),
+    staleAfterMs: Long = VibrationPulse.STALE_MS
 ): SignalFinderState {
     val context = LocalContext.current
-    val finder = remember { SignalFinderState(HeadingSensor(context), initialHistory(), initialRssi, heardMs) }
+    val finder = remember { SignalFinderState(HeadingSensor(context), FinderVibrator(context), initialHistory(), initialRssi, heardMs) }
 
     // Sensors on while this screen is visible; keep portrait so the arrow matches the screen.
     DisposableEffect(Unit) {
@@ -169,6 +182,28 @@ internal fun rememberSignalFinder(
             finder.latestRssi?.let(playTone)
             delay(700)
         }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(finder.vibrateOn, lifecycle) {
+        if (!finder.vibrateOn) return@LaunchedEffect
+        // Only while the finder is on screen: a phone that keeps buzzing after you've left the app is a nuisance.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            try {
+                while (true) {
+                    val level = VibrationPulse.level(finder.history, System.currentTimeMillis(), staleAfterMs)
+                    if (level != null) finder.vibrator.buzz(VibrationPulse.BUZZ_MS)
+                    delay(level?.let(VibrationPulse::intervalMs) ?: 500)
+                }
+            } finally {
+                finder.vibrator.stop()
+            }
+        }
+    }
+    // The vibration needs the finder on screen, so don't let the display time out under it.
+    val view = LocalView.current
+    DisposableEffect(finder.vibrateOn) {
+        if (finder.vibrateOn) view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
     }
     return finder
 }
@@ -199,13 +234,13 @@ internal fun FinderScaffold(title: String, onBack: () -> Unit, content: @Composa
     }
 }
 
-/** The direction pointer, the signal with its distance and trend, the radar and the audio finder. */
+/** The direction pointer, the signal with its distance and trend, the radar and the audio and vibration finders. */
 @Composable
 internal fun SignalFinderCards(finder: SignalFinderState, distance: (Int) -> String) {
     DirectionCard(finder)
     SignalCard(finder, distance)
     finder.latestRssi?.let { DeviceProximityRadar(rssi = it) }
-    AudioFinderCard(finder)
+    EyesFreeCard(finder)
 }
 
 @Composable
@@ -279,15 +314,32 @@ private fun SignalCard(finder: SignalFinderState, distance: (Int) -> String) {
 }
 
 @Composable
-private fun AudioFinderCard(finder: SignalFinderState) {
+private fun EyesFreeCard(finder: SignalFinderState) {
     Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Audio finder", style = MaterialTheme.typography.titleSmall)
-                Text("Beeps higher as you get closer — keep your eyes free", style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            FinderSwitch("Audio finder", "Beeps higher as you get closer — keep your eyes free", finder.audioOn) { finder.audioOn = it }
+            if (finder.vibrator.available) {
+                FinderSwitch(
+                    "Vibration finder",
+                    "Buzzes faster as you get closer, and stops if the signal is lost. Keeps the screen on.",
+                    finder.vibrateOn
+                ) { finder.vibrateOn = it }
             }
-            Switch(checked = finder.audioOn, onCheckedChange = { finder.audioOn = it })
         }
+    }
+}
+
+@Composable
+private fun FinderSwitch(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

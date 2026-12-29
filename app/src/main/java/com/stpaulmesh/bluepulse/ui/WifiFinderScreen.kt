@@ -39,7 +39,8 @@ fun WifiFinderScreen(
         initialHistory = { WifiScanner.history(bssid) },
         initialRssi = ap?.rssi,
         playTone = playTone,
-        stopTone = stopTone
+        stopTone = stopTone,
+        staleAfterMs = 45_000 // Android may allow only one Wi-Fi scan every 30 seconds.
     )
     FinderScaffold("Find “${ap?.displayName ?: bssid}”", onBack) {
         Card(Modifier.fillMaxWidth()) {
