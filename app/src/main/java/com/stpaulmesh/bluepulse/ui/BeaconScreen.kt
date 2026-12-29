@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.advertiser.BeaconConfig
 import com.stpaulmesh.bluepulse.advertiser.BeaconFormat
 import com.stpaulmesh.bluepulse.ui.theme.LevelLow
-import com.stpaulmesh.bluepulse.ui.theme.LevelSevere
+import com.stpaulmesh.bluepulse.ui.theme.StopRed
 import com.stpaulmesh.bluepulse.ui.theme.MonoStyle
 import java.util.UUID
 
@@ -189,7 +189,7 @@ fun BeaconScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 colors = if (status.active) {
-                    ButtonDefaults.buttonColors(containerColor = LevelSevere, contentColor = Color.White)
+                    ButtonDefaults.buttonColors(containerColor = StopRed, contentColor = Color.White)
                 } else ButtonDefaults.buttonColors()
             ) {
                 Text(if (status.active) "Stop" else "Start ${format.label}")

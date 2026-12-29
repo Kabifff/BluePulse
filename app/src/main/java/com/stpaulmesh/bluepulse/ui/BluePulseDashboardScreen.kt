@@ -14,6 +14,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,7 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -47,7 +52,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -67,13 +71,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.RadioKind
+import com.stpaulmesh.bluepulse.domain.DeviceCategory
 import com.stpaulmesh.bluepulse.domain.InterferenceLevel
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
-import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
+import com.stpaulmesh.bluepulse.domain.roughDistance
+import com.stpaulmesh.bluepulse.domain.shortMaker
+import com.stpaulmesh.bluepulse.ui.theme.DotHigh
+import com.stpaulmesh.bluepulse.ui.theme.DotLow
+import com.stpaulmesh.bluepulse.ui.theme.DotMedium
+import com.stpaulmesh.bluepulse.ui.theme.DotSevere
 import com.stpaulmesh.bluepulse.ui.theme.LevelLow
-import com.stpaulmesh.bluepulse.ui.theme.LevelMedium
-import com.stpaulmesh.bluepulse.ui.theme.LevelSevere
+import com.stpaulmesh.bluepulse.ui.theme.StopRed
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
 import kotlin.math.roundToInt
 
@@ -164,32 +173,6 @@ fun BluePulseDashboardScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { if (state.isScanning) viewModel.stopScanning() else onStartScanning() },
-                        colors = if (state.isScanning) {
-                            ButtonDefaults.buttonColors(containerColor = LevelSevere, contentColor = Color.White)
-                        } else ButtonDefaults.buttonColors()
-                    ) {
-                        Text(if (state.isScanning) "Stop Monitor" else "Start Monitor")
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto-Reconnect", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = state.autoReconnectEnabled,
-                            onCheckedChange = { viewModel.toggleAutoReconnect(it) }
-                        )
-                    }
-                }
-            }
-
             state.error?.let { err ->
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
@@ -198,7 +181,15 @@ fun BluePulseDashboardScreen(
                 }
             }
 
-            item { ReportCard(state.interferenceReport, state.isScanning, onOpenInterference) }
+            item {
+                StatusStrip(
+                    report = state.interferenceReport,
+                    scanning = state.isScanning,
+                    onStart = onStartScanning,
+                    onStop = viewModel::stopScanning,
+                    onOpenInterference = onOpenInterference
+                )
+            }
 
             if (state.followerAlerts.isNotEmpty()) {
                 item { FollowerCard(state.followerAlerts, onOpenDevice) }
@@ -208,8 +199,8 @@ fun BluePulseDashboardScreen(
                 OutlinedTextField(
                     value = filter,
                     onValueChange = { filter = it },
-                    label = { Text("Filter name / MAC / maker") },
-                    placeholder = { Text("e.g. Meshtastic, Heltec…") },
+                    placeholder = { Text("Search name, MAC or maker") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -217,10 +208,15 @@ fun BluePulseDashboardScreen(
 
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Devices (${shown.size}${if (shown.size != state.devices.size) " of ${state.devices.size}" else ""})" +
+                            if (state.classicScanning) " • classic scan running" else "",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f)
+                    )
                     TextButton(onClick = { showFilters = !showFilters }) {
                         Text(if (showFilters) "Hide filters" else "Filters${if (activeFilters > 0) " ($activeFilters)" else ""}")
                     }
-                    Spacer(Modifier.weight(1f))
                     Box {
                         TextButton(onClick = { sortOpen = true }) { Text("Sort: ${sort.label}") }
                         DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
@@ -249,22 +245,13 @@ fun BluePulseDashboardScreen(
                 }
             }
 
-            item {
-                Text(
-                    "Detected RF Sources (${shown.size}${if (shown.size != state.devices.size) " of ${state.devices.size}" else ""})" +
-                        if (state.classicScanning) " • classic scan running" else "",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
             if (shown.isEmpty()) {
                 item {
                     Text(
                         when {
                             state.devices.isNotEmpty() -> "No devices match your filters."
                             state.isScanning -> "Listening… devices appear as they advertise."
-                            else -> "Tap Start Monitor to scan the 2.4 GHz band for Bluetooth LE devices."
+                            else -> "Tap Start to scan the 2.4 GHz band for Bluetooth LE devices."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -280,35 +267,86 @@ fun BluePulseDashboardScreen(
     }
 }
 
-fun levelColor(level: InterferenceLevel): Color = when (level) {
-    InterferenceLevel.LOW -> LevelLow
-    InterferenceLevel.MEDIUM -> LevelMedium
-    InterferenceLevel.HIGH -> LevelHigh
-    InterferenceLevel.SEVERE -> LevelSevere
+/** For the dot beside a level's name. */
+fun levelDot(level: InterferenceLevel): Color = when (level) {
+    InterferenceLevel.LOW -> DotLow
+    InterferenceLevel.MEDIUM -> DotMedium
+    InterferenceLevel.HIGH -> DotHigh
+    InterferenceLevel.SEVERE -> DotSevere
 }
 
+/** The scan's state on one line with its Start / Stop button. Tap it for the numbers and the advice. */
 @Composable
-private fun ReportCard(report: InterferenceReport?, scanning: Boolean, onOpenInterference: () -> Unit) {
+private fun StatusStrip(
+    report: InterferenceReport?,
+    scanning: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpenInterference: () -> Unit
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val shown = report?.takeIf { scanning || it.deviceCount > 0 }
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            if (report == null || (!scanning && report.deviceCount == 0)) {
-                Text("Status: IDLE", style = MaterialTheme.typography.titleLarge)
-                Text("Not monitoring.", style = MaterialTheme.typography.bodyMedium)
-                return@Column
-            }
+        Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = levelColor(report.level), modifier = Modifier.size(14.dp), shape = CircleShape) {}
-                Spacer(Modifier.width(8.dp))
-                Text("Status: ${report.level}", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .then(
+                            if (shown == null) Modifier
+                            else Modifier.clickable(onClickLabel = if (open) "Hide details" else "Show details") { open = !open }
+                        )
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = shown?.let { levelDot(it.level) } ?: MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(12.dp),
+                        shape = CircleShape
+                    ) {}
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            shown?.let { "Status: ${it.level}" } ?: if (scanning) "Listening…" else "Not scanning",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        shown?.let {
+                            Text(
+                                "${it.deviceCount} active device${if (it.deviceCount == 1) "" else "s"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (shown != null) {
+                        Icon(
+                            if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Button(
+                    onClick = if (scanning) onStop else onStart,
+                    colors = if (scanning) {
+                        ButtonDefaults.buttonColors(containerColor = StopRed, contentColor = Color.White)
+                    } else ButtonDefaults.buttonColors()
+                ) {
+                    Text(if (scanning) "Stop" else "Start")
+                }
             }
-            Spacer(Modifier.padding(top = 4.dp))
-            Text("Active Devices: ${report.deviceCount}")
-            Text("Mean RSSI: ${"%.1f".format(report.averageRssi)} dBm")
-            Text("Variance: ${"%.1f".format(report.variance)}")
-            Spacer(modifier = Modifier.padding(top = 8.dp))
-            Text("Guidance: ${report.recommendedAction}", style = MaterialTheme.typography.bodyMedium)
-            TextButton(onClick = onOpenInterference, contentPadding = PaddingValues(0.dp)) {
-                Text("What's causing it, and how to fix it →")
+            if (open && shown != null) {
+                Text(shown.recommendedAction, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                Text(
+                    "Mean RSSI ${"%.1f".format(shown.averageRssi)} dBm  •  variance ${"%.1f".format(shown.variance)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                TextButton(onClick = onOpenInterference, contentPadding = PaddingValues(0.dp)) {
+                    Text("What's causing it, and how to fix it →")
+                }
             }
         }
     }
@@ -320,7 +358,7 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = TrackerAccent.copy(alpha = 0.18f))
     ) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = TrackerAccent)
                 Spacer(Modifier.width(8.dp))
@@ -329,8 +367,9 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
             alerts.forEach { a ->
                 val minutes = (a.lastSeenMs - a.firstSeenMs) / 60_000
                 Text(
-                    "${a.type.label} • ${a.deviceAddress} • near you for $minutes min" +
+                    "${a.type.label} (…${a.deviceAddress.takeLast(5)}), near you for $minutes min" +
                         if (a.distinctPlaces >= 2) " at ${a.distinctPlaces} places" else "",
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenDevice(a.deviceAddress) }
@@ -342,56 +381,85 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
+    val unnamed = device.nickname.isNullOrBlank() && device.name.isNullOrBlank()
+    val isTracker = device.trackerType.isTracker
+    val category = remember(device.trackerType, device.beacon != null, device.classicType, device.name) {
+        DeviceCategory.of(device.trackerType, device.beacon != null, device.classicType, device.name)
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (device.isFavorite) {
-                    Icon(Icons.Filled.Favorite, contentDescription = "Favorite", tint = LevelHigh, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            DeviceIcon(category)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (device.isFavorite) {
+                        Icon(Icons.Filled.Favorite, contentDescription = "Favorite", tint = DotHigh, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        // A tracker without a name goes by its type, which says more than "Unknown Node".
+                        text = if (unnamed && isTracker) device.trackerType.label else device.displayName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+                val ago = ((now - device.lastSeenMs) / 1000).coerceAtLeast(0)
                 Text(
-                    text = device.displayName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
+                    listOfNotNull(
+                        // Nothing else tells two unnamed devices apart.
+                        if (unnamed) device.address else null,
+                        device.companyName?.let(::shortMaker).takeUnless { unnamed && isTracker },
+                        roughDistance(device.estimatedDistanceMeters),
+                        "${ago}s ago"
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (device.trackerType.isTracker) Badge(device.trackerType.label, TrackerAccent)
-                device.beacon?.let {
-                    Spacer(Modifier.width(4.dp))
-                    Badge(it.kind, MaterialTheme.colorScheme.tertiary)
-                }
-                if (device.kind == RadioKind.CLASSIC) {
-                    Spacer(Modifier.width(4.dp))
-                    Badge("Classic", MaterialTheme.colorScheme.secondary)
-                }
-                if (device.isTrusted) {
-                    Spacer(Modifier.width(4.dp))
-                    Badge("Trusted", LevelLow)
+                val beacon = device.beacon
+                val classic = device.kind == RadioKind.CLASSIC
+                if (device.possibleFollower || (isTracker && !unnamed) || beacon != null || classic || device.isTrusted) {
+                    FlowRow(
+                        Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (device.possibleFollower) Badge("Following you?", TrackerAccent)
+                        if (isTracker && !unnamed) Badge(device.trackerType.label, TrackerAccent)
+                        if (beacon != null) Badge(beacon.kind, MaterialTheme.colorScheme.tertiary)
+                        if (classic) Badge("Classic", MaterialTheme.colorScheme.secondary)
+                        if (device.isTrusted) Badge("Trusted", LevelLow)
+                    }
                 }
             }
-            Text(
-                "MAC: ${device.address}" + (device.companyName?.let { "  •  $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall
-            )
-            val ago = ((now - device.lastSeenMs) / 1000).coerceAtLeast(0)
-            Text(
-                "RSSI: ${device.rssi} dBm  •  ~${device.estimatedDistanceMeters} m  •  seen ${ago}s ago" +
-                    (device.advIntervalMs?.let { "  •  every ~$it ms" } ?: ""),
-                style = MaterialTheme.typography.bodySmall
-            )
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                SignalBars(device.rssi)
+                Text(
+                    "${device.rssi} dBm",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
         }
     }
 }
 
+/** How strongly a [Badge] tints the card behind its text. */
+internal const val BADGE_TINT = 0.16f
+
 @Composable
 fun Badge(text: String, color: Color) {
-    Surface(color = color.copy(alpha = 0.2f), shape = RoundedCornerShape(50)) {
+    Surface(color = color.copy(alpha = BADGE_TINT), shape = RoundedCornerShape(50)) {
         Text(
             text,
             color = color,

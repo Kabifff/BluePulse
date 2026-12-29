@@ -77,11 +77,13 @@ import com.stpaulmesh.bluepulse.domain.WifiBand
 import com.stpaulmesh.bluepulse.ui.theme.LevelLow
 import com.stpaulmesh.bluepulse.ui.theme.LevelMedium
 import com.stpaulmesh.bluepulse.ui.theme.LevelSevere
+import com.stpaulmesh.bluepulse.ui.theme.LocalPulseColors
+import com.stpaulmesh.bluepulse.ui.theme.PulseColors
 import com.stpaulmesh.bluepulse.ui.theme.TrackerAccent
-import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -210,10 +212,14 @@ private fun wifiNotice(status: WifiStatus): Pair<String, String?>? = when (statu
     else -> null
 }
 
-fun impactColor(impact: Impact): Color = when (impact) {
-    Impact.HIGH -> LevelSevere
-    Impact.MEDIUM -> LevelMedium
-    Impact.LOW -> LevelLow
+@Composable
+fun impactColor(impact: Impact): Color = impactColor(impact, LocalPulseColors.current)
+
+/** For drawing code, which can't read the theme itself. */
+private fun impactColor(impact: Impact, colors: PulseColors): Color = when (impact) {
+    Impact.HIGH -> colors.severe
+    Impact.MEDIUM -> colors.medium
+    Impact.LOW -> colors.low
 }
 
 @Composable
@@ -233,7 +239,7 @@ private fun SummaryCard(report: SourcesReport?, wifiOk: Boolean) {
                 return@Column
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(color = levelColor(report.level), modifier = Modifier.size(14.dp), shape = CircleShape) {}
+                Surface(color = levelDot(report.level), modifier = Modifier.size(14.dp), shape = CircleShape) {}
                 Spacer(Modifier.width(8.dp))
                 Text("Interference: ${report.level}", style = MaterialTheme.typography.titleLarge)
             }
@@ -261,9 +267,10 @@ private fun BandMapCard(report: SourcesReport) {
     val label = MaterialTheme.colorScheme.onSurfaceVariant
     val bt = MaterialTheme.colorScheme.tertiary
     val good = LevelLow
+    val levels = LocalPulseColors.current
     fun colorFor(ap: WifiAp): Color = when {
         ap.bssid in report.ownBssids -> own
-        else -> scores["wifi:${ap.bssid}"]?.let { impactColor(Impact.of(it)) } ?: faint
+        else -> scores["wifi:${ap.bssid}"]?.let { impactColor(Impact.of(it), levels) } ?: faint
     }
 
     Card(Modifier.fillMaxWidth()) {

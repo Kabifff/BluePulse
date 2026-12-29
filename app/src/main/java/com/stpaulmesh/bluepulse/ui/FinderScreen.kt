@@ -39,6 +39,7 @@ import com.stpaulmesh.bluepulse.domain.DirectLinkPolicy
 import com.stpaulmesh.bluepulse.domain.HandoffCandidate
 import com.stpaulmesh.bluepulse.domain.TrackerHandoff
 import com.stpaulmesh.bluepulse.domain.TrackerType
+import com.stpaulmesh.bluepulse.domain.roughDistance
 import com.stpaulmesh.bluepulse.ui.theme.LevelHigh
 import java.text.DateFormat
 import java.util.Date
@@ -208,7 +209,7 @@ fun FinderScreen(
             )
         }
 
-        SignalFinderCards(finder) { "≈ ${analyzer.calculateDistance(it)} m away (rough)" }
+        SignalFinderCards(finder) { roughDistance(analyzer.calculateDistance(it))?.let { d -> "Roughly: $d" } ?: "Distance unknown" }
 
         if (favorite != null && favorite.lat != null && favorite.lon != null) {
             Card(Modifier.fillMaxWidth()) {

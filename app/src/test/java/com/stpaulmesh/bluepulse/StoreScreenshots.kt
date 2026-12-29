@@ -19,6 +19,8 @@ import android.nfc.NfcAdapter
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
@@ -26,9 +28,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -218,7 +220,7 @@ class StoreScreenshots {
     }
 
     /** [store] false: a check picture for the build folder, not the store listing. */
-    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, before: () -> Unit = {}, steps: () -> Unit = {}) {
+    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, fontScale: Float = 1f, before: () -> Unit = {}, steps: () -> Unit = {}) {
         assumeTrue("Run with -Pbp.shots", System.getProperty("bp.shots") == "on")
         seed()
         before()
@@ -226,10 +228,12 @@ class StoreScreenshots {
         val vm = ViewModelProvider.AndroidViewModelFactory.getInstance(app).create(MainViewModel::class.java)
         compose.setContent {
             BluePulseTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
-                BluePulseRoot(
-                    viewModel = vm, withBluetooth = {}, onExportCsv = {}, onOpenMap = { _, _, _ -> }, onMessage = {},
-                    onShareText = { _, _ -> }, onSendFile = {}, onShareApp = {}, onMakeDiscoverable = {}, onOpenBluetoothSettings = {}
-                )
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    BluePulseRoot(
+                        viewModel = vm, withBluetooth = {}, onExportCsv = {}, onOpenMap = { _, _, _ -> }, onMessage = {},
+                        onShareText = { _, _ -> }, onSendFile = {}, onShareApp = {}, onMakeDiscoverable = {}, onOpenBluetoothSettings = {}
+                    )
+                }
             }
         }
         compose.waitForIdle()
@@ -258,9 +262,9 @@ class StoreScreenshots {
         compose.waitForIdle()
     }
 
-    /** Scrolls the scan list so its "Detected RF Sources" heading is at the top. */
+    /** Scrolls the scan list so its "Devices" heading is at the top. */
     private fun scrollToDevices() {
-        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(5)
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Devices (", substring = true))
         compose.waitForIdle()
     }
 
@@ -343,6 +347,8 @@ class StoreScreenshots {
         assumeTrue(BuildConfig.UPDATE_REPO.isNotEmpty())
         tab("Trackers")
     }
+    @Test fun c9_status_open() = shoot("c9_status_open", dark = false, store = false) { open("Status: MEDIUM") }
+    @Test fun c10_large_text() = shoot("c10_large_text", store = false, fontScale = 1.6f) { scrollTo("Galaxy Buds2 Pro") }
     @Test fun c8_settings() = shoot("c8_settings", store = false) {
         tab("Settings")
         compose.onAllNodes(hasText("Safe places", substring = true)).onFirst().performScrollTo()
