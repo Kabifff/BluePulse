@@ -16,6 +16,22 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal fun FoundTag.toJson(): JSONObject = JSONObject().apply {
+    put("url", url)
+    put("time", timeMs)
+    lat?.let { put("lat", it) }
+    lon?.let { put("lon", it) }
+    if (note.isNotEmpty()) put("note", note)
+}
+
+internal fun foundTagFromJson(o: JSONObject) = FoundTag(
+    url = o.getString("url"),
+    timeMs = o.getLong("time"),
+    lat = if (o.has("lat")) o.getDouble("lat") else null,
+    lon = if (o.has("lon")) o.getDouble("lon") else null,
+    note = o.optString("note")
+)
+
 /** Trackers read by NFC tap: their link, when and where, and a note (the serial number). Kept on the phone. */
 class FoundTagStore(context: Context) {
     private val prefs = context.getSharedPreferences("bluepulse_found_tags", Context.MODE_PRIVATE)
@@ -42,33 +58,29 @@ class FoundTagStore(context: Context) {
     @Synchronized
     fun remove(timeMs: Long) = save(_tags.value.filterNot { it.timeMs == timeMs })
 
+    /**
+     * Adds a backup's tags to the ones here, which are all kept. Tags are told apart by their time.
+     * False if the phone couldn't save them.
+     */
+    @Synchronized
+    fun restore(tags: List<FoundTag>): Boolean {
+        val notes = tags.associate { it.timeMs to it.note }
+        val here = _tags.value.map { if (it.note.isEmpty()) it.copy(note = notes[it.timeMs].orEmpty()) else it }
+        val merged = (here + tags.sortedByDescending { it.timeMs }).distinctBy { it.timeMs }.take(MAX).sortedByDescending { it.timeMs }
+        _tags.value = merged
+        return prefs.edit().putString(KEY, json(merged)).commit()
+    }
+
+    private fun json(list: List<FoundTag>) = JSONArray(list.map { it.toJson() }).toString()
+
     private fun save(list: List<FoundTag>) {
-        val arr = JSONArray()
-        list.forEach { t ->
-            arr.put(JSONObject().apply {
-                put("url", t.url)
-                put("time", t.timeMs)
-                t.lat?.let { put("lat", it) }
-                t.lon?.let { put("lon", it) }
-                if (t.note.isNotEmpty()) put("note", t.note)
-            })
-        }
-        prefs.edit().putString(KEY, arr.toString()).apply()
+        prefs.edit().putString(KEY, json(list)).apply()
         _tags.value = list
     }
 
     private fun load(): List<FoundTag> = runCatching {
         val arr = JSONArray(prefs.getString(KEY, "[]")!!)
-        (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            FoundTag(
-                url = o.getString("url"),
-                timeMs = o.getLong("time"),
-                lat = if (o.has("lat")) o.getDouble("lat") else null,
-                lon = if (o.has("lon")) o.getDouble("lon") else null,
-                note = o.optString("note")
-            )
-        }
+        (0 until arr.length()).map { foundTagFromJson(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
 
     private companion object {

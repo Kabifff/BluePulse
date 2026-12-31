@@ -10,6 +10,8 @@
 package com.stpaulmesh.bluepulse.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Search
@@ -510,6 +512,15 @@ fun BluePulseRoot(
             val alertNew by viewModel.alertNewDevices.collectAsStateWithLifecycle()
             val alertLeft by viewModel.alertLeftBehind.collectAsStateWithLifecycle()
             val safePlaces by viewModel.safePlaces.collectAsStateWithLifecycle()
+            val backupBusy by viewModel.backupBusy.collectAsStateWithLifecycle()
+            val pendingRestore by viewModel.pendingRestore.collectAsStateWithLifecycle()
+            val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
+                it?.let(viewModel::saveBackup)
+            }
+            val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+                it?.let(viewModel::openBackup)
+            }
+            val noPicker = "This phone has no file picker."
             SettingsScreen(
                 themeMode = themeMode,
                 dynamicColor = dynamicColor,
@@ -533,6 +544,20 @@ fun BluePulseRoot(
                         TileAccountCard(state = tile, onSignIn = viewModel::signInToTile, onSignOut = viewModel::signOutOfTile)
                     }
                 } else null,
+                backup = {
+                    BackupCard(
+                        busy = backupBusy,
+                        pending = pendingRestore,
+                        onSave = {
+                            val name = "BluePulse-backup-${java.time.LocalDate.now()}.json"
+                            runCatching { saveBackup.launch(name) }.onFailure { onMessage(noPicker) }
+                        },
+                        // Any type: file apps disagree on what kind of file a .json is.
+                        onOpen = { runCatching { openBackup.launch(arrayOf("*/*")) }.onFailure { onMessage(noPicker) } },
+                        onRestore = viewModel::confirmRestore,
+                        onCancel = viewModel::cancelRestore
+                    )
+                },
                 updates = if (viewModel.updater != null) {
                     {
                         val enabled by viewModel.updatesEnabled.collectAsStateWithLifecycle()

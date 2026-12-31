@@ -13,6 +13,8 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGattCharacteristic
+import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.stpaulmesh.bluepulse.BluePulseApp
@@ -26,6 +28,9 @@ import com.stpaulmesh.bluepulse.data.ClassicSerialRepository
 import com.stpaulmesh.bluepulse.data.ConnectionEvent
 import com.stpaulmesh.bluepulse.data.DeviceRecord
 import com.stpaulmesh.bluepulse.data.AutoConnector
+import com.stpaulmesh.bluepulse.data.BackupException
+import com.stpaulmesh.bluepulse.data.BackupManager
+import com.stpaulmesh.bluepulse.data.ReadBackup
 import com.stpaulmesh.bluepulse.data.ScanLog
 import com.stpaulmesh.bluepulse.domain.ScanLogDevice
 import com.stpaulmesh.bluepulse.domain.ScanLogEntry
@@ -501,6 +506,53 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setAlertFavorites(enabled: Boolean) = settings.setAlertFavorites(enabled)
     fun setAlertNewDevices(enabled: Boolean) = settings.setAlertNewDevices(enabled)
     fun setAlertLeftBehind(enabled: Boolean) = settings.setAlertLeftBehind(enabled)
+
+    // Backup file
+    private val backups = BackupManager(settings, ScanManager.trackerHistory, foundTagStore)
+    private val _backupBusy = MutableStateFlow(false)
+    val backupBusy: StateFlow<Boolean> = _backupBusy
+    private val _pendingRestore = MutableStateFlow<ReadBackup?>(null)
+    /** A backup that was read and checked. Nothing changes until [confirmRestore]. */
+    val pendingRestore: StateFlow<ReadBackup?> = _pendingRestore
+
+    fun saveBackup(uri: Uri) = backupWork {
+        _toolMessage.value = try {
+            backups.write(app.contentResolver, uri)
+            "Backup saved."
+        } catch (e: Exception) {
+            Log.w("MainViewModel", "Couldn't write the backup", e)
+            "Couldn't write the backup, so that file isn't usable. Try again, or pick another place."
+        }
+    }
+
+    fun openBackup(uri: Uri) = backupWork {
+        try {
+            _pendingRestore.value = backups.read(app.contentResolver, uri)
+        } catch (e: BackupException) {
+            _toolMessage.value = e.message
+        }
+    }
+
+    fun cancelRestore() { _pendingRestore.value = null }
+
+    fun confirmRestore() {
+        val backup = _pendingRestore.value ?: return
+        _pendingRestore.value = null
+        backupWork {
+            val saved = backups.restore(backup.data)
+            ScanManager.onSettingsRestored()
+            EarbudsMonitor.updateBackgroundScan()
+            _toolMessage.value = if (saved) "Backup restored."
+            else "This phone couldn't save everything from the backup. Free up some storage and restore it again."
+        }
+    }
+
+    private fun backupWork(work: () -> Unit) {
+        if (!_backupBusy.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try { work() } finally { _backupBusy.value = false }
+        }
+    }
 
     // GATT
     fun connectGatt(address: String) {

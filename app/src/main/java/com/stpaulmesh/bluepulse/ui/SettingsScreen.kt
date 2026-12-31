@@ -70,7 +70,8 @@ fun SettingsScreen(
     onAddSafePlace: (name: String, radiusM: Int) -> Unit = { _, _ -> },
     onRemoveSafePlace: (SafePlace) -> Unit = {},
     /** The Tile sign-in card, in the GitHub build only. */
-    tileAccount: (@Composable () -> Unit)? = null
+    tileAccount: (@Composable () -> Unit)? = null,
+    backup: (@Composable () -> Unit)? = null
 ) {
     var showSafePlaces by remember { mutableStateOf(false) }
     Scaffold(
@@ -155,6 +156,8 @@ fun SettingsScreen(
                     OutlinedButton(onClick = onOpenPaired, modifier = Modifier.padding(top = 8.dp)) { Text("Paired devices") }
                 }
             }
+
+            backup?.invoke()
 
             tileAccount?.invoke()
 
