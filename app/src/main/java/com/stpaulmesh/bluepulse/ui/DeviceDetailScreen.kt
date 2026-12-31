@@ -158,7 +158,7 @@ fun DeviceDetailScreen(
             if (d.isMeshtastic && d.isConnectable) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("Meshtastic node", style = MaterialTheme.typography.titleMedium)
+                        Text("Meshtastic node", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
                         Text(
                             "See its battery and every node it knows. For your own node: you'll need its PIN, " +
                                 "and the Meshtastic app has to be disconnected from it.",
@@ -196,12 +196,12 @@ fun DeviceDetailScreen(
                     RssiChart(points = rssiHistory)
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider()
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp).switchRow(d.isTrusted, onTrustedChange), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Trusted device", style = MaterialTheme.typography.titleSmall, color = if (d.isTrusted) LevelLow else MaterialTheme.colorScheme.onSurface)
                             Text("Trusted devices don't count toward interference", style = MaterialTheme.typography.bodySmall)
                         }
-                        Switch(checked = d.isTrusted, onCheckedChange = onTrustedChange)
+                        Switch(checked = d.isTrusted, onCheckedChange = null)
                     }
                 }
             }
@@ -209,7 +209,7 @@ fun DeviceDetailScreen(
             d.beacon?.let { beacon ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("Beacon: ${beacon.kind}", style = MaterialTheme.typography.titleMedium)
+                        Text("Beacon: ${beacon.kind}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
                         SelectionContainer {
                             Column {
                                 beacon.summary().forEach { (k, v) -> Text("$k: $v", style = MonoStyle) }
@@ -267,7 +267,7 @@ private fun PacketDecoderCard(rawHex: String) {
     val parsed = remember(rawHex) { rawHex.hexToBytesOrNull()?.let { AdvertisingPacketDecoder().decode(it) } }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Text("Packet Decoder", style = MaterialTheme.typography.titleMedium)
+            Text("Packet Decoder", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             Spacer(Modifier.height(8.dp))
             if (parsed == null) {
                 Text("No raw advertisement captured.")

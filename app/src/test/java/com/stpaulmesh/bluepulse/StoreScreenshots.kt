@@ -533,5 +533,26 @@ class StoreScreenshots {
     @Test fun c38_mesh_reading() = meshShot("c38_mesh_reading", MeshState("", reading = true))
     @Test fun c39_mesh_error() = meshShot("c39_mesh_error", MeshState("", error = com.stpaulmesh.bluepulse.domain.MeshNodeReader.IN_USE))
     @Test fun c40_mesh_device() = shoot("c40_mesh_device", store = false, before = ::withMeshNode) { scrollToDevices(); open("BASE_c3d4") }
-    @Test fun c41_mesh_row() = shoot("c41_mesh_row", store = false, before = ::withMeshNode) { scrollToDevices(); open("Filters"); open("Meshtastic"); scrollTo("BASE_c3d4") }
+    @Test fun c41_mesh_row() = shoot("c41_mesh_row", store = false, dark = false, before = ::withMeshNode) { scrollToDevices(); open("Filters"); open("Meshtastic"); scrollTo("BASE_c3d4"); compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(5) }
+
+    // Wide screens and charts
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun c42_tablet() = shoot("c42_tablet", store = false) { open("Car keys") }
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-xhdpi") fun c43_tablet_light() = shoot("c43_tablet_light", dark = false, store = false)
+    @Test @Config(qualifiers = "w800dp-h1280dp-xhdpi") fun c44_tablet_upright() = shoot("c44_tablet_upright", store = false) { interference() }
+    @Test @Config(qualifiers = "w891dp-h411dp-land-xhdpi") fun c45_phone_sideways() = shoot("c45_phone_sideways", dark = false, store = false) { open("Car keys") }
+    @Test fun c46_signal_chart() = shoot("c46_signal_chart", store = false) {
+        scrollToDevices(); open("Car keys"); compose.onAllNodes(hasText("Signal in dBm: higher is stronger")).onFirst().performScrollTo()
+    }
+    private fun batteries(): List<com.stpaulmesh.bluepulse.domain.BatteryReading> = (0..40).map { i ->
+        com.stpaulmesh.bluepulse.domain.BatteryReading("buds", "Galaxy Buds2 Pro", now - (40 - i) * 4 * 60 * min, 100 - (i % 14) * 6, false)
+    }
+    private fun batteryShot(name: String, dark: Boolean, scale: Float) = shoot(name, dark, store = false, fontScale = scale, content = {
+        val r = batteries()
+        com.stpaulmesh.bluepulse.ui.BatteryScreen(com.stpaulmesh.bluepulse.domain.BatteryStats.summarize(r)?.let(::listOf).orEmpty(), r, false, 20, {}, {}, {}, {}, {}, {})
+    }) { open("Galaxy Buds2 Pro") }
+    @Test fun c47_battery_chart() = batteryShot("c47_battery_chart", true, 1f)
+    @Test fun c48_battery_chart_large() = batteryShot("c48_battery_chart_large", false, 1.6f)
+    @Test fun c49_plotter() = shoot("c49_plotter", store = false, content = {
+        androidx.compose.material3.Surface { com.stpaulmesh.bluepulse.ui.LineChart(List(3) { s -> List(60) { i -> 40f + s * 15 + 12 * kotlin.math.sin(i / (6f + s)) } }) }
+    })
 }

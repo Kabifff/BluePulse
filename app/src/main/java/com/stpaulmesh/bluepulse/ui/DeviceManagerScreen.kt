@@ -9,6 +9,9 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -180,18 +183,19 @@ fun DeviceManagerScreen(
             title = { Text("When ${d.name} connects") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.switchRow(useVolume, { useVolume = it }), verticalAlignment = Alignment.CenterVertically) {
                         Text("Set media volume", Modifier.weight(1f))
-                        Switch(checked = useVolume, onCheckedChange = { useVolume = it })
+                        Switch(checked = useVolume, onCheckedChange = null)
                     }
                     if (useVolume) {
                         Text("${volume.toInt()}%")
-                        Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f)
+                        Slider(value = volume, onValueChange = { volume = it }, valueRange = 0f..100f,
+                            modifier = Modifier.semantics { contentDescription = "Media volume"; stateDescription = "${volume.toInt()}%" })
                         TextButton(onClick = { volume = currentVolume().toFloat() }) { Text("Use current volume") }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.switchRow(resume, { resume = it }), verticalAlignment = Alignment.CenterVertically) {
                         Text("Start playback (press play)", Modifier.weight(1f))
-                        Switch(checked = resume, onCheckedChange = { resume = it })
+                        Switch(checked = resume, onCheckedChange = null)
                     }
                     Text("Works even when Blue Pulse is closed.", style = MaterialTheme.typography.bodySmall)
                 }

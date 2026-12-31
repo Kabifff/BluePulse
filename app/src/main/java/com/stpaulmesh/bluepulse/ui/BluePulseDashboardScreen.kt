@@ -9,6 +9,11 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import com.stpaulmesh.bluepulse.domain.SteadySignal
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -99,7 +104,9 @@ fun BluePulseDashboardScreen(
     onOpenPaired: () -> Unit,
     onExport: () -> Unit,
     bottomBar: @Composable () -> Unit,
-    onOpenInterference: () -> Unit = {}
+    onOpenInterference: () -> Unit = {},
+    /** The device open beside the list, on a wide screen. */
+    selected: String? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf("") }
@@ -117,6 +124,8 @@ fun BluePulseDashboardScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var sortOpen by remember { mutableStateOf(false) }
 
+    val steady = remember { SteadySignal() }
+    val rank = steady.update(state.devices.associate { it.address to it.rssi })
     val query = filter.trim().lowercase()
     val shown = state.devices.filter {
         (query.isEmpty() || it.displayName.lowercase().contains(query) || it.address.lowercase().contains(query) ||
@@ -132,7 +141,7 @@ fun BluePulseDashboardScreen(
             (!hideTrusted || !it.isTrusted)
     }.let { list ->
         when (sort) {
-            SortOrder.SIGNAL -> list.sortedByDescending { it.rssi }
+            SortOrder.SIGNAL -> list.sortedWith(compareByDescending<DeviceRecord> { rank.getValue(it.address) }.thenBy { it.address })
             SortOrder.NAME -> list.sortedBy { it.displayName.lowercase() }
             SortOrder.LAST_SEEN -> list.sortedByDescending { it.lastSeenMs }
             SortOrder.FIRST_SEEN -> list.sortedBy { it.firstSeenMs }
@@ -217,7 +226,7 @@ fun BluePulseDashboardScreen(
                         "Devices (${shown.size}${if (shown.size != state.devices.size) " of ${state.devices.size}" else ""})" +
                             if (state.classicScanning) " • classic scan running" else "",
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).asHeading()
                     )
                     TextButton(onClick = { showFilters = !showFilters }) {
                         Text(if (showFilters) "Hide filters" else "Filters${if (activeFilters > 0) " ($activeFilters)" else ""}")
@@ -247,7 +256,10 @@ fun BluePulseDashboardScreen(
                             FilterChip(hideTrusted, { hideTrusted = !hideTrusted }, label = { Text("Hide trusted") })
                         }
                         Text("Minimum signal: ${minRssi.roundToInt()} dBm", style = MaterialTheme.typography.bodySmall)
-                        Slider(value = minRssi, onValueChange = { minRssi = it }, valueRange = -100f..-30f)
+                        Slider(
+                            value = minRssi, onValueChange = { minRssi = it }, valueRange = -100f..-30f,
+                            modifier = Modifier.semantics { contentDescription = "Minimum signal"; stateDescription = "${minRssi.roundToInt()} dBm" }
+                        )
                     }
                 }
             }
@@ -268,7 +280,7 @@ fun BluePulseDashboardScreen(
             }
 
             items(shown, key = { it.address }) { device ->
-                DeviceRow(device, now) { onOpenDevice(device.address) }
+                DeviceRow(device, now, Modifier.animateItem(), device.address == selected) { onOpenDevice(device.address) }
             }
         }
     }
@@ -369,7 +381,7 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = TrackerAccent)
                 Spacer(Modifier.width(8.dp))
-                Text("Possible tracker following you", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Possible tracker following you", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.asHeading())
             }
             alerts.forEach { a ->
                 val minutes = (a.lastSeenMs - a.firstSeenMs) / 60_000
@@ -390,16 +402,18 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
+internal fun DeviceRow(device: DeviceRecord, now: Long, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     val unnamed = device.nickname.isNullOrBlank() && device.name.isNullOrBlank()
     val isTracker = device.trackerType.isTracker
     val category = remember(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null, device.isMeshtastic) {
         DeviceCategory.of(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null, device.isMeshtastic)
     }
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClickLabel = "Open", onClick = onClick)
+            .then(if (selected) Modifier.semantics { this.selected = true } else Modifier),
+        colors = if (selected) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.cardColors()
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             DeviceIcon(category)
@@ -442,7 +456,7 @@ private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
                 val beacon = device.beacon
                 val classic = device.kind == RadioKind.CLASSIC
                 val locked = device.sensor?.let { it.encrypted && it.values.isEmpty() } == true
-                if (device.possibleFollower || (isTracker && !unnamed) || beacon != null || classic || device.isTrusted || locked) {
+                if (device.possibleFollower || (isTracker && !unnamed) || beacon != null || classic || device.isTrusted || locked || device.isMeshtastic) {
                     FlowRow(
                         Modifier.padding(top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

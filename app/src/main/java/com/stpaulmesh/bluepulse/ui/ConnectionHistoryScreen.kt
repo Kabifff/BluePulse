@@ -89,7 +89,7 @@ fun ConnectionHistoryScreen(
                     )
                 }
             }
-            if (summaries.isNotEmpty()) item { Text("Devices", style = MaterialTheme.typography.titleMedium) }
+            if (summaries.isNotEmpty()) item { Text("Devices", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading()) }
             items(summaries, key = { "s" + it.address }) { s ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -117,7 +117,7 @@ fun ConnectionHistoryScreen(
                     }
                 }
             }
-            if (shown.isNotEmpty()) item { Text("Events", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
+            if (shown.isNotEmpty()) item { Text("Events", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading().padding(top = 8.dp)) }
             items(shown.take(200)) { e ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(

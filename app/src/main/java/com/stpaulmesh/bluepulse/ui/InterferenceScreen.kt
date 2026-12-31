@@ -9,6 +9,8 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -165,18 +167,18 @@ fun InterferenceScreen(
                     Text(
                         "Sources, biggest first",
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.asHeading().padding(top = 4.dp)
                     )
                 }
                 items(report.sources, key = { it.id }) { source ->
-                    SourceCard(source, onFind, onAction, onFixTest)
+                    SourceCard(Modifier.animateItem(), source, onFind, onAction, onFixTest)
                 }
             }
 
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("Before/after test", style = MaterialTheme.typography.titleSmall)
+                        Text("Before/after test", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                         Text(
                             if (fixTestStarted) "Your first measurement is saved. Change one thing, then measure again."
                             else "Find out whether a fix really helps: measure, change one thing, and measure again.",
@@ -196,7 +198,7 @@ fun InterferenceScreen(
                 val finding = remember(noiseHours, hour) { noiseHeadline(NoiseStats.summarize(noiseHours), hour) }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("History", style = MaterialTheme.typography.titleSmall)
+                        Text("History", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                         Text(
                             finding?.let { "$it." } ?: "See which hours and days are busiest, once the monitor has run for a while.",
                             style = MaterialTheme.typography.bodyMedium
@@ -279,7 +281,7 @@ private fun SummaryCard(report: SourcesReport?, wifiOk: Boolean) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(color = levelDot(report.level), modifier = Modifier.size(14.dp), shape = CircleShape) {}
                 Spacer(Modifier.width(8.dp))
-                Text("Interference: ${report.level}", style = MaterialTheme.typography.titleLarge)
+                Text("Interference: ${report.level}", style = MaterialTheme.typography.titleLarge, modifier = Modifier.asHeading())
             }
             Spacer(Modifier.height(6.dp))
             Text(report.headline, style = MaterialTheme.typography.bodyLarge)
@@ -313,9 +315,12 @@ private fun BandMapCard(report: SourcesReport) {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Text("2.4 GHz band", style = MaterialTheme.typography.titleSmall)
+            Text("2.4 GHz band", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
             Spacer(Modifier.height(8.dp))
-            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+            val spoken = "Map of the 2.4 GHz band. " + report.wifi24.sortedByDescending { it.rssi }.take(6).joinToString(". ") {
+                "${it.ssid.ifBlank { "Hidden network" }}: channel ${WifiBand.channelOf(it.frequencyMhz) ?: "unknown"}, ${it.rssi} dBm" + if (it.bssid in report.ownBssids) ", yours" else ""
+            } + (report.wifi24.size - 6).let { if (it > 0) ". And $it more" else "" }
+            Canvas(Modifier.fillMaxWidth().height(150.dp).semantics { contentDescription = spoken }) {
                 val bottomPad = 34.dp.toPx()
                 val base = size.height - bottomPad
                 val plotH = base - 6.dp.toPx()
@@ -379,6 +384,7 @@ private fun BandMapCard(report: SourcesReport) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun SourceCard(
+    modifier: Modifier,
     source: InterferenceSource,
     onFind: (FindTarget) -> Unit,
     onAction: (FixAction, InterferenceSource) -> Unit,
@@ -386,7 +392,7 @@ private fun SourceCard(
 ) {
     var open by rememberSaveable(source.id) { mutableStateOf(false) }
     val impact = source.impact
-    Card(Modifier.fillMaxWidth()) {
+    Card(modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Badge(source.kind.label, kindColor(source.kind))
@@ -434,7 +440,7 @@ private fun SourceCard(
 private fun ReceptionCard(report: SourcesReport?, isScanning: Boolean, onOpenMeter: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Text("Bluetooth reception", style = MaterialTheme.typography.titleSmall)
+            Text("Bluetooth reception", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
             val now = report?.reception
             Text(
                 when {
@@ -539,7 +545,7 @@ fun ReceptionMeterScreen(
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("How to hunt with it", style = MaterialTheme.typography.titleSmall)
+                        Text("How to hunt with it", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                         listOf(
                             "Let it settle for a minute so it learns what normal is here.",
                             "Turn on something you suspect: run the microwave with a cup of water in it, copy files to a USB 3 drive, switch on a camera or baby monitor.",
@@ -558,7 +564,7 @@ fun ReceptionMeterScreen(
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("Usual suspects", style = MaterialTheme.typography.titleSmall)
+                        Text("Usual suspects", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                         Spacer(Modifier.height(6.dp))
                         SuspectList()
                     }
@@ -575,25 +581,38 @@ private fun PacketBars(seconds: List<ReceptionSecond>, normal: Double?) {
     val low = LevelSevere
     val line = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
     Column {
-        Canvas(Modifier.fillMaxWidth().height(120.dp)) {
+        val drops = if (normal == null) 0 else seconds.count { it.packets < normal * 0.45 }
+        val spoken = if (seconds.isEmpty()) "Reception graph: nothing measured yet"
+        else "Reception graph, last 2 minutes: ${seconds.last().packets} packets a second now" +
+            (normal?.let { ", normal is ${it.roundToInt()}. " + if (drops == 0) "No drops" else "$drops second${if (drops == 1) "" else "s"} of drops" } ?: "")
+        val ink = rememberChartInk()
+        Canvas(Modifier.fillMaxWidth().height(140.dp).semantics { contentDescription = spoken }) {
             if (seconds.isEmpty()) return@Canvas
             val maxV = maxOf(seconds.maxOf { it.packets }.toDouble(), (normal ?: 0.0) * 1.3, 1.0)
-            val slot = size.width / 120f
+            val mark = normal ?: maxV
+            val plot = with(ink) {
+                axes(
+                    listOf((1 - mark / maxV).toFloat() to "${mark.roundToInt()}", 1f to "0"),
+                    listOf(0f to "2 min ago", 0.5f to "1 min ago", 1f to "now")
+                )
+            }
+            val slot = plot.width / 120f
             seconds.forEachIndexed { i, s ->
                 val dropped = normal != null && s.packets < normal * 0.45
                 // A silent second still shows as a red stub.
-                val h = (s.packets / maxV * size.height).toFloat().coerceAtLeast(if (dropped) 3.dp.toPx() else 0f)
-                val x = size.width - (seconds.size - i) * slot
+                val h = (s.packets / maxV * plot.height).toFloat().coerceAtLeast(if (dropped) 3.dp.toPx() else 0f)
+                val x = plot.right - (seconds.size - i) * slot
+                if (x < plot.left - 0.5f) return@forEachIndexed
                 val c = if (dropped) low else bar
-                drawRect(c, Offset(x, size.height - h), Size((slot - 1f).coerceAtLeast(1f), h))
+                drawRect(c, Offset(x, plot.bottom - h), Size((slot - 1f).coerceAtLeast(1f), h))
             }
             normal?.let {
-                val y = (size.height - it / maxV * size.height).toFloat()
-                drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                val y = (plot.bottom - it / maxV * plot.height).toFloat()
+                drawLine(line, Offset(plot.left, y), Offset(plot.right, y), strokeWidth = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
             }
         }
         Text(
-            "Last 2 minutes · dashed line is normal · red bars are drops",
+            "Packets heard each second · dashed line is normal · red bars are drops",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

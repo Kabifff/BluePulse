@@ -217,6 +217,10 @@ Meshtastic radios get a **Meshtastic** badge and filter in the scan list. Open y
 
 A node talks to one phone at a time, so disconnect it in the Meshtastic app first. Blue Pulse reads the list and disconnects right away. It stops before the messages waiting for your Meshtastic app, because a node hands each of those over only once. It sends nothing over the mesh and changes no settings. Newer firmware sends other nodes' battery and position only after that point, so those are shown only when the node includes them in its list.
 
+### Tablets and screen readers
+
+On a wide screen the tabs move to the side, and from tablet width (840 dp, which includes many phones held sideways) the Scan and Trackers lists stay next to the device you open. Every graph is also described in words for TalkBack.
+
 ## How the interference finder works
 
 Phones and PCs can't measure raw radio energy, so Blue Pulse works from what their Bluetooth and Wi-Fi radios do report, and ranks each likely source from 0 to 100:

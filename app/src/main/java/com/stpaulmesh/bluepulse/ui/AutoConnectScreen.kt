@@ -9,6 +9,9 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -101,7 +104,7 @@ fun AutoConnectScreen(
                     }
                 }
             }
-            item { Text("Your devices, most wanted first (${chosen.size})", style = MaterialTheme.typography.titleMedium) }
+            item { Text("Your devices, most wanted first (${chosen.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading()) }
             if (chosen.isEmpty()) {
                 item {
                     Text(
@@ -122,7 +125,7 @@ fun AutoConnectScreen(
                     }
                 }
             }
-            if (others.isNotEmpty()) item { Text("Other paired audio devices", style = MaterialTheme.typography.titleMedium) }
+            if (others.isNotEmpty()) item { Text("Other paired audio devices", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading()) }
             items(others, key = { "o-" + it.address }) { d ->
                 DeviceRow(d, checked = false, onCheck = { onOrderChange(order + d.address) }) {}
             }
@@ -131,10 +134,12 @@ fun AutoConnectScreen(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         var wait by remember(waitSec) { mutableFloatStateOf(waitSec.toFloat()) }
                         Text("Wait ${wait.roundToInt()} s for each device", style = MaterialTheme.typography.titleSmall)
-                        Slider(wait, { wait = it }, onValueChangeFinished = { onWaitChange(wait.roundToInt()) }, valueRange = 3f..30f)
+                        Slider(wait, { wait = it }, onValueChangeFinished = { onWaitChange(wait.roundToInt()) }, valueRange = 3f..30f,
+                            modifier = Modifier.semantics { contentDescription = "Wait for each device"; stateDescription = "${wait.roundToInt()} seconds" })
                         var r by remember(rounds) { mutableFloatStateOf(rounds.toFloat()) }
                         Text("Go through the list ${r.roundToInt()} time(s)", style = MaterialTheme.typography.titleSmall)
-                        Slider(r, { r = it }, onValueChangeFinished = { onRoundsChange(r.roundToInt()) }, valueRange = 1f..5f, steps = 3)
+                        Slider(r, { r = it }, onValueChangeFinished = { onRoundsChange(r.roundToInt()) }, valueRange = 1f..5f, steps = 3,
+                            modifier = Modifier.semantics { contentDescription = "Times through the list"; stateDescription = "${r.roundToInt()}" })
                         ToggleRow(
                             "Switch to a higher device",
                             "If a device lower on the list is connected, still try the ones above it.",
