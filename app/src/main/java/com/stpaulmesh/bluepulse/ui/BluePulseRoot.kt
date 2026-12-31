@@ -162,7 +162,29 @@ fun BluePulseRoot(
                     }
                 },
                 onPlaySound = { withBluetooth { viewModel.playTrackerSound(address) } },
-                onConnectionHistory = { historyBack = "device:$address"; route = "history:$address" }
+                onConnectionHistory = { historyBack = "device:$address"; route = "history:$address" },
+                onMeshNodes = {
+                    withBluetooth {
+                        viewModel.readMeshNodes(address)
+                        route = "mesh:$address"
+                    }
+                }
+            )
+        }
+
+        route.startsWith("mesh:") -> {
+            val address = route.removePrefix("mesh:")
+            val mesh by viewModel.mesh.collectAsStateWithLifecycle()
+            val leave = {
+                viewModel.stopMeshRead()
+                route = "device:$address"
+            }
+            BackHandler { leave() }
+            MeshNodesScreen(
+                title = state.devices.firstOrNull { it.address == address }?.displayName ?: "Meshtastic node",
+                state = mesh?.takeIf { it.address == address } ?: MeshState(address),
+                onRead = { withBluetooth { viewModel.readMeshNodes(address) } },
+                onBack = leave
             )
         }
 

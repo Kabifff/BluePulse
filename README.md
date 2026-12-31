@@ -101,6 +101,7 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | Classic Bluetooth serial terminal (SPP) for HC-05/06, ESP32, OBD-II | ✓ | |
 | Terminal macros (6 buttons, auto-repeat), hex send/view, timestamps, echo, share log | ✓ | |
 | Serial plotter (graphs numbers the device sends) | ✓ | |
+| Meshtastic: a node's battery and channel use, and every node it knows, with last heard, hops and signal | ✓ | |
 | Pair (bond) a device, list paired devices | ✓ | |
 | Auto-reconnect if the link drops | ✓ | |
 
@@ -210,6 +211,12 @@ The report explains its own limits: positions are approximate, a gap may just me
 
 On an NFC phone, open **Trackers › Found a tracker? Tap it with your phone (NFC)** and hold the top of the phone's back against the white side of an AirTag (or the NFC spot of another tag). Blue Pulse saves the link stored in the tag with the time and place. **Open page** shows the maker's page: for an AirTag, Apple's page shows the serial number, and if the owner marked it lost, their message and part of their phone number. Type the serial number into the record to keep it. If a tracker you don't own is following you, that record helps the police find its owner.
 
+### Meshtastic nodes
+
+Meshtastic radios get a **Meshtastic** badge and filter in the scan list. Open yours and tap **Read nodes** to see its battery, how busy the LoRa channel is, and every node it has heard of. The phone has to be paired with the node: the PIN is on its screen, or usually 123456 on nodes without one.
+
+A node talks to one phone at a time, so disconnect it in the Meshtastic app first. Blue Pulse reads the list and disconnects right away. It stops before the messages waiting for your Meshtastic app, because a node hands each of those over only once. It sends nothing over the mesh and changes no settings. Newer firmware sends other nodes' battery and position only after that point, so those are shown only when the node includes them in its list.
+
 ## How the interference finder works
 
 Phones and PCs can't measure raw radio energy, so Blue Pulse works from what their Bluetooth and Wi-Fi radios do report, and ranks each likely source from 0 to 100:
@@ -281,7 +288,7 @@ app/                         Android app (Kotlin + Jetpack Compose)
   src/main/java/com/stpaulmesh/bluepulse/
     data/        Bluetooth and Wi-Fi scanners, GATT client, SPP serial, paired devices, favorites, key finders, NFC tags, tracker and connection history
     domain/      interference analyzer and sources, direction finder, tracker detector, names
-    decoder/     advertising packets, beacons, sensors, GATT values
+    decoder/     advertising packets, beacons, sensors, Meshtastic, GATT values
     advertiser/  virtual peripheral and beacon broadcaster
     hid/         phone-as-keyboard/mouse (HID device profile)
     service/     foreground scan service, alerts, connection receiver, Quick Settings tile

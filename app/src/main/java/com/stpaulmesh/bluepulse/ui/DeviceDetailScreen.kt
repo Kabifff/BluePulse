@@ -79,7 +79,8 @@ fun DeviceDetailScreen(
     onFind: () -> Unit,
     onInspectGatt: () -> Unit,
     onPlaySound: () -> Unit = {},
-    onConnectionHistory: () -> Unit = {}
+    onConnectionHistory: () -> Unit = {},
+    onMeshNodes: () -> Unit = {}
 ) {
     var lastKnown by remember { mutableStateOf(device) }
     if (device != null) lastKnown = device
@@ -153,6 +154,20 @@ fun DeviceDetailScreen(
             }
 
             d.sensor?.let { SensorCard(it, d.lastSeenMs) }
+
+            if (d.isMeshtastic && d.isConnectable) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Meshtastic node", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "See its battery and every node it knows. For your own node: you'll need its PIN, " +
+                                "and the Meshtastic app has to be disconnected from it.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Button(onClick = onMeshNodes, modifier = Modifier.padding(top = 8.dp)) { Text("Read nodes") }
+                    }
+                }
+            }
 
             Button(onClick = onFind, modifier = Modifier.fillMaxWidth()) {
                 Text("Find this device (direction pointer)")
