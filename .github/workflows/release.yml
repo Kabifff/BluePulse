@@ -56,6 +56,21 @@ jobs:
     needs: [version, android, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Write the release notes
+        # "What's new" is the text F-Droid shows too; the rest is the same for every release.
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' app/build.gradle.kts)
+          {
+            echo "## What's new"
+            echo
+            sed "s/^Blue Pulse $V: //; s/^./\U&/" "fastlane/metadata/android/en-US/changelogs/$code.txt"
+            echo
+            cat store/release-notes.md
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -74,8 +89,5 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Blue Pulse ${{ needs.version.outputs.version }}
           generate_release_notes: true
-          body: |
-            **Android 8.0+:** download `BluePulse-…apk` on your phone and open it.
-            **Windows 10/11:** `BluePulse-Setup-…exe` installs it; `BluePulse-Portable-…exe` runs without installing.
-            Free software under the GNU GPL v3.0 or later.
+          body_path: ${{ runner.temp }}/notes.md
           files: dist/*
