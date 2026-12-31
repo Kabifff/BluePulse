@@ -42,9 +42,10 @@ Blue Pulse shows the Bluetooth devices around you and what's interfering with th
 
 <b>Connecting</b>
 <ul>
-<li>GATT services and characteristics with readable names; read, write, notify</li>
+<li>GATT services with readable names; read, write, notify</li>
 <li>Decoded values: battery, heart rate, temperature and more</li>
 <li>Serial terminal and plotter for Nordic UART, HM-10 and Microchip UART devices</li>
+<li>Meshtastic: your node's battery, and every node it knows</li>
 <li>Pairing and automatic reconnecting</li>
 </ul>
 
