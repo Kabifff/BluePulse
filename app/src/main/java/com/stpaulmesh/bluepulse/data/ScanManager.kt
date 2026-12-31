@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder
 import com.stpaulmesh.bluepulse.decoder.BeaconParser
+import com.stpaulmesh.bluepulse.decoder.Meshtastic
 import com.stpaulmesh.bluepulse.decoder.SensorParser
 import com.stpaulmesh.bluepulse.decoder.SensorReading
 import com.stpaulmesh.bluepulse.decoder.toHex
@@ -400,7 +401,8 @@ object ScanManager {
             isFavorite = fav != null,
             nickname = fav?.nickname,
             battery = battery ?: previous?.battery?.takeIf { previous.trackerType == trackerType },
-            sensor = sensor
+            sensor = sensor,
+            isMeshtastic = parsed?.let(Meshtastic::isMeshtastic) == true || previous?.isMeshtastic == true
         )
     }
 

@@ -48,6 +48,7 @@ import com.stpaulmesh.bluepulse.decoder.SensorValue
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.data.FixTest
 import com.stpaulmesh.bluepulse.domain.FixReading
+import com.stpaulmesh.bluepulse.decoder.MeshNode
 import com.stpaulmesh.bluepulse.domain.FoundTag
 import com.stpaulmesh.bluepulse.domain.HeardDevice
 import com.stpaulmesh.bluepulse.domain.MakerApps
@@ -62,6 +63,7 @@ import com.stpaulmesh.bluepulse.domain.WifiAp
 import com.stpaulmesh.bluepulse.domain.WifiBand
 import com.stpaulmesh.bluepulse.ui.BluePulseRoot
 import com.stpaulmesh.bluepulse.ui.MainViewModel
+import com.stpaulmesh.bluepulse.ui.MeshState
 import com.stpaulmesh.bluepulse.ui.theme.BluePulseTheme
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -227,7 +229,8 @@ class StoreScreenshots {
     }
 
     /** [store] false: a check picture for the build folder, not the store listing. */
-    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, fontScale: Float = 1f, before: () -> Unit = {}, steps: () -> Unit = {}) {
+    private fun shoot(name: String, dark: Boolean = true, store: Boolean = true, fontScale: Float = 1f, before: () -> Unit = {},
+        content: (@androidx.compose.runtime.Composable () -> Unit)? = null, steps: () -> Unit = {}) {
         assumeTrue("Run with -Pbp.shots", System.getProperty("bp.shots") == "on")
         seed()
         before()
@@ -237,7 +240,7 @@ class StoreScreenshots {
         compose.setContent {
             BluePulseTheme(themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                    BluePulseRoot(
+                    if (content != null) content() else BluePulseRoot(
                         viewModel = vm, withBluetooth = {}, onExportCsv = {}, onOpenMap = { _, _, _ -> }, onMessage = {},
                         onShareText = { _, _ -> }, onSendFile = {}, onShareApp = {}, onMakeDiscoverable = {}, onOpenBluetoothSettings = {}
                     )
@@ -504,4 +507,31 @@ class StoreScreenshots {
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("See history"))
         compose.waitForIdle()
     }
+
+    private fun hiker() = device("DC:54:75:6E:11:2A", "BASE_c3d4", -57, null, 0xFFFF, 30, 900).copy(isMeshtastic = true, isConnectable = true)
+    private fun withMeshNode() {
+        @Suppress("UNCHECKED_CAST")
+        val state = ScanManager::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(ScanManager) as MutableStateFlow<ScanState>
+        state.value = state.value.let { it.copy(devices = (it.devices + hiker()).sortedByDescending { d -> d.rssi }) }
+    }
+    private fun meshList() = com.stpaulmesh.bluepulse.domain.MeshNodeList(
+        own = MeshNode(0xA1B2C3D4, "Base Station", "BASE", "HELTEC V3", "Router", batteryPercent = 87, voltage = 4.05f, channelUse = 12.5f,
+            airTime = 1.3f, uptimeSeconds = 200_000, latitude = 44.9537, longitude = -93.09),
+        others = listOf(
+            MeshNode(0x42, "Hilltop repeater", "HILL", "RAK4631", "Router", snr = 6.25f, hopsAway = 0, lastHeardMs = now - 4 * min, batteryPercent = 64, latitude = 44.9466, longitude = -93.1094),
+            MeshNode(0x43, "Trail backpack", "PACK", "TRACKER T1000 E", "Tracker", snr = -7.5f, hopsAway = 0, lastHeardMs = now - 31 * min),
+            MeshNode(0x44, "Riverside", "RIVR", "T ECHO", "Client", hopsAway = 2, lastHeardMs = now - 95 * min),
+            MeshNode(0x45, "Minneapolis gateway", "MPLS", "STATION G2", "Client", hopsAway = 3, viaInternet = true, lastHeardMs = now - 5 * 60 * min),
+            MeshNode(0x5E21F0AB, lastHeardMs = now - 9 * 24 * 60 * min, hopsAway = 4),
+        ), readMs = now
+    )
+    private fun meshShot(name: String, state: MeshState, dark: Boolean = true, fontScale: Float = 1f) =
+        shoot(name, dark, store = false, fontScale = fontScale, content = { com.stpaulmesh.bluepulse.ui.MeshNodesScreen("BASE_c3d4", state, {}, {}) })
+    @Test fun c35_mesh() = meshShot("c35_mesh", MeshState("", list = meshList()))
+    @Test fun c36_mesh_light() = meshShot("c36_mesh_light", MeshState("", reading = true, count = 41, list = meshList()), dark = false)
+    @Test fun c37_mesh_large() = meshShot("c37_mesh_large", MeshState("", list = meshList()), dark = false, fontScale = 1.6f)
+    @Test fun c38_mesh_reading() = meshShot("c38_mesh_reading", MeshState("", reading = true))
+    @Test fun c39_mesh_error() = meshShot("c39_mesh_error", MeshState("", error = com.stpaulmesh.bluepulse.domain.MeshNodeReader.IN_USE))
+    @Test fun c40_mesh_device() = shoot("c40_mesh_device", store = false, before = ::withMeshNode) { scrollToDevices(); open("BASE_c3d4") }
+    @Test fun c41_mesh_row() = shoot("c41_mesh_row", store = false, before = ::withMeshNode) { scrollToDevices(); open("Filters"); open("Meshtastic"); scrollTo("BASE_c3d4") }
 }

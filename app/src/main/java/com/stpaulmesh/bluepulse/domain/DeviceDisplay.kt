@@ -34,6 +34,7 @@ enum class DeviceCategory(val label: String) {
     TRACKER("Tracker"),
     SENSOR("Sensor"),
     BEACON("Beacon"),
+    MESH("Meshtastic node"),
     AUDIO("Audio device"),
     WATCH("Watch"),
     COMPUTER("Computer"),
@@ -50,10 +51,11 @@ enum class DeviceCategory(val label: String) {
         private val PHONE_NAMES = Regex("""\b(iphone|pixel \d+\w*|galaxy [saz]\d+\w*)\b""", RegexOption.IGNORE_CASE)
 
         /** [name] is the name the device sends, not the user's own: "Watch bag" isn't a watch. */
-        fun of(tracker: TrackerType, isBeacon: Boolean, classicType: String?, name: String?, isSensor: Boolean = false): DeviceCategory {
+        fun of(tracker: TrackerType, isBeacon: Boolean, classicType: String?, name: String?, isSensor: Boolean = false, isMesh: Boolean = false): DeviceCategory {
             val n = name.orEmpty()
             return when {
                 tracker.isTracker -> TRACKER
+                isMesh -> MESH
                 isSensor -> SENSOR // before beacons: Govee thermometers send an iBeacon too
                 isBeacon -> BEACON
                 classicType == "Audio / video" -> AUDIO
