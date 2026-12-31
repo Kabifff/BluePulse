@@ -26,7 +26,7 @@ from GitHub, or the other way round, because the signing keys differ.
 
 Files:
 - `fdroid/com.stpaulmesh.bluepulse.yml`: the build recipe. It builds `v1.1.1`, the first version
-  made for F-Droid, `v1.2.0`, `v1.3.0` (the first with flavors), `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.6.0` and `v1.7.0`; those tags must exist first (the Release
+  made for F-Droid, `v1.2.0`, `v1.3.0` (the first with flavors), `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.6.0`, `v1.7.0` and `v1.8.0`; those tags must exist first (the Release
   workflow makes them when each version is merged).
 - `fastlane/metadata/android/en-US/`: store text, icon and screenshots. F-Droid reads them from the
   repo. The screenshots are the real screens drawn with made-up devices; after changing a screen,

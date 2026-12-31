@@ -71,7 +71,14 @@ Builds:
     gradle:
       - store
 
+  - versionName: 1.8.0
+    versionCode: 11
+    commit: v1.8.0
+    subdir: app
+    gradle:
+      - store
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
-CurrentVersion: 1.7.0
-CurrentVersionCode: 10
+CurrentVersion: 1.8.0
+CurrentVersionCode: 11
