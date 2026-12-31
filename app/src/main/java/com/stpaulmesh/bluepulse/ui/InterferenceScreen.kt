@@ -96,6 +96,9 @@ fun InterferenceScreen(
     onAction: (FixAction, InterferenceSource) -> Unit,
     onAllowWifi: () -> Unit,
     onOpenLocationSettings: () -> Unit,
+    /** A "before" is saved, waiting for its "after". */
+    fixTestStarted: Boolean = false,
+    onFixTest: () -> Unit = {},
     bottomBar: @Composable () -> Unit
 ) {
     var showSuspects by rememberSaveable { mutableStateOf(false) }
@@ -162,7 +165,23 @@ fun InterferenceScreen(
                     )
                 }
                 items(report.sources, key = { it.id }) { source ->
-                    SourceCard(source, onFind, onAction)
+                    SourceCard(source, onFind, onAction, onFixTest)
+                }
+            }
+
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Before/after test", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (fixTestStarted) "Your first measurement is saved. Change one thing, then measure again."
+                            else "Find out whether a fix really helps: measure, change one thing, and measure again.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        OutlinedButton(onClick = onFixTest, modifier = Modifier.padding(top = 8.dp)) {
+                            Text(if (fixTestStarted) "Continue the test" else "Test a fix")
+                        }
+                    }
                 }
             }
 
@@ -343,7 +362,8 @@ private fun BandMapCard(report: SourcesReport) {
 private fun SourceCard(
     source: InterferenceSource,
     onFind: (FindTarget) -> Unit,
-    onAction: (FixAction, InterferenceSource) -> Unit
+    onAction: (FixAction, InterferenceSource) -> Unit,
+    onFixTest: () -> Unit
 ) {
     var open by rememberSaveable(source.id) { mutableStateOf(false) }
     val impact = source.impact
@@ -380,12 +400,11 @@ private fun SourceCard(
                         Text(fix, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                if (source.actions.isNotEmpty()) {
-                    FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        source.actions.forEach { action ->
-                            OutlinedButton(onClick = { onAction(action, source) }) { Text(action.label) }
-                        }
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    source.actions.forEach { action ->
+                        OutlinedButton(onClick = { onAction(action, source) }) { Text(action.label) }
                     }
+                    OutlinedButton(onClick = onFixTest) { Text("Test a fix") }
                 }
             }
         }

@@ -65,6 +65,7 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | Find any source: direction pointer for Bluetooth devices and Wi-Fi routers | ✓ | Warmer / colder |
 | Spots reception drops caused by things no scan can see (microwave ovens, USB 3 gear, wireless cameras) | ✓ | ✓ |
 | Reception meter for hunting those down | ✓ | ✓ (separate window) |
+| Before/after test: measure, change one thing, measure again, and see whether it helped | ✓ | |
 
 ### Trackers
 
@@ -208,6 +209,7 @@ Phones and PCs can't measure raw radio energy, so Blue Pulse works from what the
 - **Your own Wi-Fi connection** gets its own entry when it's on 2.4 GHz, because Wi-Fi and Bluetooth usually share one radio chip and antenna and take turns. If your router's 5 GHz network is in range, Blue Pulse names it.
 - **Bluetooth devices** score by signal strength and how often they transmit. One device only uses a sliver of airtime, so on its own it never ranks above medium; a large crowd gets its own entry, since it mainly slows down finding and pairing.
 - **Things no scan can see.** Microwave ovens, USB 3 ports and drives, and wireless cameras don't show up in any scan. But while one runs, the radio suddenly hears far fewer packets from devices that are still there. Blue Pulse counts packets every second and flags drops of more than half that last 3 seconds or more, as long as the same devices are heard again afterwards (so they didn't just leave) and the packets that did get through weren't much weaker (so you didn't just walk away). The reception meter then lets you hunt the culprit: switch on a suspect and carry the phone or laptop toward it; reception gets worse the closer you get.
+- **Did a fix help?** The before/after test counts Bluetooth packets for a minute, twice. It compares only devices heard both times, each with itself, because the total changes whenever a device arrives or leaves. The result comes with a likely range, worked out from how few packets there were, how much the devices disagree, and how much reception wandered during each measurement. If that range includes no change, it says so instead of guessing. It also says when signals got much stronger or weaker, because then the phone or the devices moved.
 
 Every source has a **Find** button (the same direction pointer and warmer/colder finder used for lost devices, which now also tracks Wi-Fi routers) and numbered fixes.
 

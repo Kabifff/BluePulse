@@ -43,7 +43,10 @@ import com.stpaulmesh.bluepulse.data.WifiState
 import com.stpaulmesh.bluepulse.data.WifiStatus
 import com.stpaulmesh.bluepulse.decoder.BeaconInfo
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
+import com.stpaulmesh.bluepulse.data.FixTest
+import com.stpaulmesh.bluepulse.domain.FixReading
 import com.stpaulmesh.bluepulse.domain.FoundTag
+import com.stpaulmesh.bluepulse.domain.HeardDevice
 import com.stpaulmesh.bluepulse.domain.MakerApps
 import com.stpaulmesh.bluepulse.domain.TrackerBattery
 import com.stpaulmesh.bluepulse.domain.GeoPoint
@@ -403,6 +406,27 @@ class StoreScreenshots {
     @Test fun c16_backup() = shoot("c16_backup", store = false) {
         tab("Settings")
         compose.onAllNodes(hasText("Save backup…")).onFirst().performScrollTo()
+        compose.waitForIdle()
+    }
+    private fun fixReading(scale: Double, minutesAgo: Int, channel: Int, width: Int) = FixReading(
+        now - minutesAgo * min, List(6) { 10.0 },
+        listOf(80, 62, 45, 30, 22, 14, 9, 8).mapIndexed { i, n ->
+            "D$i" to HeardDevice(List(6) { b -> ((n + (i + b) % 3) * scale).toInt() }, -62.0)
+        }.toMap(),
+        listOf("This phone's Wi-Fi: 2.4 GHz", "Your router on 2.4 GHz: channel $channel, $width MHz wide")
+    )
+    private fun fixTest(name: String, dark: Boolean = true, fontScale: Float = 1f, test: FixTest) = shoot(
+        name, dark, store = false, fontScale = fontScale,
+        before = { ApplicationProvider.getApplicationContext<BluePulseApp>().fixTest.save(test) }
+    ) { interference(); open(if (test.before == null) "Test a fix" else "Continue the test") }
+    @Test fun c17_fix_start() = fixTest("c17_fix_start", test = FixTest())
+    @Test fun c18_fix_change() = fixTest("c18_fix_change", dark = false, test = FixTest(fixReading(1.0, 4, 6, 40)))
+    @Test fun c19_fix_result() = fixTest("c19_fix_result", test = FixTest(fixReading(1.0, 9, 6, 40), fixReading(1.45, 1, 11, 20)))
+    @Test fun c20_fix_result_large() =
+        fixTest("c20_fix_result_large", dark = false, fontScale = 1.6f, test = FixTest(fixReading(1.0, 9, 6, 40), fixReading(0.6, 1, 11, 20)))
+    @Test fun c21_fix_card() = shoot("c21_fix_card", store = false) {
+        interference()
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Before/after test"))
         compose.waitForIdle()
     }
 }
