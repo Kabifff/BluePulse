@@ -43,6 +43,8 @@ import com.stpaulmesh.bluepulse.data.WifiScanner
 import com.stpaulmesh.bluepulse.data.WifiState
 import com.stpaulmesh.bluepulse.data.WifiStatus
 import com.stpaulmesh.bluepulse.decoder.BeaconInfo
+import com.stpaulmesh.bluepulse.decoder.SensorReading
+import com.stpaulmesh.bluepulse.decoder.SensorValue
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.data.FixTest
 import com.stpaulmesh.bluepulse.domain.FixReading
@@ -443,4 +445,30 @@ class StoreScreenshots {
     @Test fun c22_report() = shoot("c22_report", store = false) { trackerReport(0) }
     @Test fun c23_report_preview() = shoot("c23_report_preview", dark = false, store = false) { trackerReport(9) }
     @Test fun c24_report_large() = shoot("c24_report_large", dark = false, store = false, fontScale = 1.6f) { trackerReport(0) }
+
+    /** A home with a few Bluetooth sensors, added to the usual devices. */
+    private fun homeSensors() {
+        fun r(brand: String?, title: String, vararg v: SensorValue) = SensorReading(brand, title, v.toList())
+        fun t(c: Double) = SensorValue("Temperature", c, SensorValue.CELSIUS)
+        fun h(p: Double) = SensorValue("Humidity", p, "%")
+        fun b(p: Double) = SensorValue("Battery", p, "%", 0)
+        val sensors = listOf(
+            device("CB:B8:33:4C:88:4F", null, -52, "Ruuvi", 0x0499, 30, 900).copy(sensor = r("Ruuvi", "RuuviTag", t(24.3), h(53.5),
+                SensorValue("Pressure", 1000.4, "hPa"), SensorValue("Battery voltage", 2.977, "V", 2), SensorValue("Acceleration", 1.04, "g", 2), SensorValue("Movements counted", 66.0, decimals = 0))),
+            device("A4:C1:38:0C:27:62", "GVH5075_2762", -58, "Govee", 0xEC88, 30, 900).copy(sensor = r("Govee", "Govee H5075", t(21.3), h(44.2), b(100.0))),
+            device("60:EF:AB:42:1A:01", "Back door", -63, null, 0xFFFF, 30, 900).copy(
+                sensor = r(null, "BTHome sensor", SensorValue("Window", text = "Open"), b(93.0)), lastSeenMs = now - 200_000),
+            device("5A:58:2D:34:12:5F", null, -71, "Xiaomi", 0x038F, 30, 900).copy(sensor = SensorReading("Xiaomi", "Xiaomi CGG1", encrypted = true)),
+        )
+        @Suppress("UNCHECKED_CAST")
+        val state = ScanManager::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(ScanManager) as MutableStateFlow<ScanState>
+        state.value = state.value.let { it.copy(devices = (it.devices + sensors).sortedByDescending { d -> d.rssi }) }
+    }
+    private fun onlySensors() { scrollToDevices(); open("Filters"); open("Sensors") }
+    private fun scrollToSensor() { compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Xiaomi CGG1")); compose.waitForIdle() }
+    @Test fun c25_sensors() = shoot("c25_sensors", store = false, before = ::homeSensors) { onlySensors(); scrollToSensor() }
+    @Test fun c26_sensors_large() = shoot("c26_sensors_large", dark = false, store = false, fontScale = 1.6f, before = ::homeSensors) { onlySensors(); scrollToSensor() }
+    @Test fun c27_sensor_page() = shoot("c27_sensor_page", dark = false, store = false, before = ::homeSensors) { onlySensors(); open("RuuviTag") }
+    @Test fun c28_sensor_locked() = shoot("c28_sensor_locked", store = false, before = ::homeSensors) { onlySensors(); open("Xiaomi CGG1") }
+    @Test fun c29_sensor_page_large() = shoot("c29_sensor_page_large", store = false, fontScale = 1.6f, before = ::homeSensors) { onlySensors(); open("RuuviTag") }
 }

@@ -49,6 +49,7 @@ The Windows files aren't code-signed yet, so SmartScreen may say "Windows protec
 | Advertising interval estimate | ✓ | ✓ |
 | Packet decoder (flags, Tx power, appearance, company, service UUIDs, raw hex) | ✓ | ✓ |
 | Beacon decoding: iBeacon, AltBeacon, Eddystone-UID / URL / TLM | ✓ | ✓ |
+| Sensor readings without connecting: temperature, humidity, air quality and more from BTHome, RuuviTag, Govee and Xiaomi sensors | ✓ | |
 | Trusted devices excluded from the interference rating | ✓ | ✓ |
 | CSV export | ✓ (share sheet) | ✓ |
 | Background monitoring with notification, home-screen widget | ✓ | |
@@ -278,7 +279,7 @@ app/                         Android app (Kotlin + Jetpack Compose)
   src/main/java/com/stpaulmesh/bluepulse/
     data/        Bluetooth and Wi-Fi scanners, GATT client, SPP serial, paired devices, favorites, key finders, NFC tags, tracker and connection history
     domain/      interference analyzer and sources, direction finder, tracker detector, names
-    decoder/     advertising packets, beacons, GATT values
+    decoder/     advertising packets, beacons, sensors, GATT values
     advertiser/  virtual peripheral and beacon broadcaster
     hid/         phone-as-keyboard/mouse (HID device profile)
     service/     foreground scan service, alerts, connection receiver, Quick Settings tile

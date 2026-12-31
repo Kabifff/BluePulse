@@ -22,7 +22,9 @@ class ParsedAdPacket(
     val manufacturerDataHex: String?,
     val txPowerLevel: Int?,
     val appearance: Int?,
-    val rawHex: String
+    val rawHex: String,
+    /** Every manufacturer field, company ID first. Govee sends an iBeacon's next to its own, so the one above isn't always the one wanted. */
+    val manufacturerFields: List<Pair<Int, ByteArray>> = emptyList()
 ) {
     val allServiceUuids: List<String> get() = (serviceUuids + serviceDataUuids).distinct()
 }
@@ -40,6 +42,7 @@ class AdvertisingPacketDecoder {
         val serviceUuids = mutableListOf<String>()
         val serviceDataUuids = mutableListOf<String>()
         val serviceData = linkedMapOf<String, ByteArray>()
+        val manufacturerFields = mutableListOf<Pair<Int, ByteArray>>()
 
         var index = 0
         while (index < bytes.size) {
@@ -68,8 +71,11 @@ class AdvertisingPacketDecoder {
                 }
                 0xFF -> {
                     if (dataLength >= 2) {
-                        manufacturerId = u16le(bytes, dataStart)
-                        manufacturerData = bytes.copyOfRange(dataStart + 2, dataStart + dataLength)
+                        val company = u16le(bytes, dataStart)
+                        val data = bytes.copyOfRange(dataStart + 2, dataStart + dataLength)
+                        manufacturerId = company
+                        manufacturerData = data
+                        manufacturerFields.add(company to data)
                     }
                 }
                 0x02, 0x03 -> {
@@ -108,7 +114,8 @@ class AdvertisingPacketDecoder {
             manufacturerDataHex = manufacturerData?.toHex(),
             txPowerLevel = txPower,
             appearance = appearance,
-            rawHex = rawHex
+            rawHex = rawHex,
+            manufacturerFields = manufacturerFields
         )
     }
 
