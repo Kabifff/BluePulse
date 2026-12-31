@@ -308,7 +308,20 @@ fun BluePulseRoot(
             )
         }
 
+        route == "noisehistory" -> {
+            val hours by viewModel.noiseHours.collectAsStateWithLifecycle()
+            BackHandler { route = "interference" }
+            NoiseHistoryScreen(
+                hours = hours,
+                isScanning = state.isScanning,
+                onStartScanning = startScan,
+                onClear = viewModel::clearNoiseHistory,
+                onBack = { route = "interference" }
+            )
+        }
+
         route == "interference" -> {
+            val noiseHours by viewModel.noiseHours.collectAsStateWithLifecycle()
             val fixTest by viewModel.fixTest.collectAsStateWithLifecycle()
             val report by viewModel.interference.collectAsStateWithLifecycle()
             val wifi by viewModel.wifiState.collectAsStateWithLifecycle()
@@ -346,6 +359,8 @@ fun BluePulseRoot(
                 onOpenLocationSettings = system.openLocationSettings,
                 fixTestStarted = fixTest.before != null,
                 onFixTest = { route = "fixtest" },
+                noiseHours = noiseHours,
+                onNoiseHistory = { route = "noisehistory" },
                 bottomBar = bottomBar
             )
         }

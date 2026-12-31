@@ -69,6 +69,8 @@ import com.stpaulmesh.bluepulse.domain.FixAction
 import com.stpaulmesh.bluepulse.domain.Impact
 import com.stpaulmesh.bluepulse.domain.InterferenceSource
 import com.stpaulmesh.bluepulse.domain.InterferenceSourceAnalyzer
+import com.stpaulmesh.bluepulse.domain.NoiseHour
+import com.stpaulmesh.bluepulse.domain.NoiseStats
 import com.stpaulmesh.bluepulse.domain.ReceptionSecond
 import com.stpaulmesh.bluepulse.domain.SourceKind
 import com.stpaulmesh.bluepulse.domain.SourcesReport
@@ -99,6 +101,8 @@ fun InterferenceScreen(
     /** A "before" is saved, waiting for its "after". */
     fixTestStarted: Boolean = false,
     onFixTest: () -> Unit = {},
+    noiseHours: List<NoiseHour> = emptyList(),
+    onNoiseHistory: () -> Unit = {},
     bottomBar: @Composable () -> Unit
 ) {
     var showSuspects by rememberSaveable { mutableStateOf(false) }
@@ -186,6 +190,21 @@ fun InterferenceScreen(
             }
 
             item { ReceptionCard(report, isScanning) { onFind(FindTarget.Reception) } }
+
+            item {
+                val hour = rememberHourLabel()
+                val finding = remember(noiseHours, hour) { noiseHeadline(NoiseStats.summarize(noiseHours), hour) }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("History", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            finding?.let { "$it." } ?: "See which hours and days are busiest, once the monitor has run for a while.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        OutlinedButton(onClick = onNoiseHistory, modifier = Modifier.padding(top = 8.dp)) { Text("See history") }
+                    }
+                }
+            }
 
             item {
                 Card(Modifier.fillMaxWidth()) {

@@ -67,6 +67,7 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | Spots reception drops caused by things no scan can see (microwave ovens, USB 3 gear, wireless cameras) | ✓ | ✓ |
 | Reception meter for hunting those down | ✓ | ✓ (separate window) |
 | Before/after test: measure, change one thing, measure again, and see whether it helped | ✓ | |
+| History: the busiest hours of the day and days of the week, from eight weeks of counts kept on the phone | ✓ | |
 
 ### Trackers
 
@@ -144,7 +145,7 @@ Android 11 and older can't copy Blue Pulse's data to a new phone, so use a backu
 2. Move the file to the new phone (USB, SD card, Bluetooth…).
 3. On the new phone, **Settings › Backup › Restore…**, pick the file, check what's in it, and tap **Restore**.
 
-The file holds your settings, favorites, own trackers, trusted devices, safe places, terminal macros, volume rules, tracker history and found trackers. Restoring replaces the settings and adds the rest to what's already on the phone. Connection history, battery history, the scan log, Tile keys and the **Updates from GitHub** switch are left out. The file isn't encrypted and has places in it, so keep it private.
+The file holds your settings, favorites, own trackers, trusted devices, safe places, terminal macros, volume rules, tracker history and found trackers. Restoring replaces the settings and adds the rest to what's already on the phone. Connection history, battery history, interference history, the scan log, Tile keys and the **Updates from GitHub** switch are left out. The file isn't encrypted and has places in it, so keep it private.
 
 ### Broadcasting (Android)
 
@@ -218,6 +219,7 @@ Phones and PCs can't measure raw radio energy, so Blue Pulse works from what the
 - **Bluetooth devices** score by signal strength and how often they transmit. One device only uses a sliver of airtime, so on its own it never ranks above medium; a large crowd gets its own entry, since it mainly slows down finding and pairing.
 - **Things no scan can see.** Microwave ovens, USB 3 ports and drives, and wireless cameras don't show up in any scan. But while one runs, the radio suddenly hears far fewer packets from devices that are still there. Blue Pulse counts packets every second and flags drops of more than half that last 3 seconds or more, as long as the same devices are heard again afterwards (so they didn't just leave) and the packets that did get through weren't much weaker (so you didn't just walk away). The reception meter then lets you hunt the culprit: switch on a suspect and carry the phone or laptop toward it; reception gets worse the closer you get.
 - **Did a fix help?** The before/after test counts Bluetooth packets for a minute, twice. It compares only devices heard both times, each with itself, because the total changes whenever a device arrives or leaves. The result comes with a likely range, worked out from how few packets there were, how much the devices disagree, and how much reception wandered during each measurement. If that range includes no change, it says so instead of guessing. It also says when signals got much stronger or weaker, because then the phone or the devices moved.
+- **When is it busiest?** While the monitor runs with the screen on, the app counts the devices in earshot every second and keeps one average per hour, plus how often reception suddenly dropped. An hour is ranked once it's been measured on two days, and each day counts the same however long the app was open. Weekdays are compared hour by hour, so a day doesn't look busy just because it was measured at rush hour. Places aren't told apart.
 
 Every source has a **Find** button (the same direction pointer and warmer/colder finder used for lost devices, which now also tracks Wi-Fi routers) and numbered fixes.
 
