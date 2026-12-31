@@ -10,6 +10,7 @@
 package com.stpaulmesh.bluepulse.data
 
 import com.stpaulmesh.bluepulse.decoder.BeaconInfo
+import com.stpaulmesh.bluepulse.decoder.SensorReading
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.TrackerBattery
@@ -40,10 +41,12 @@ data class DeviceRecord(
     val nickname: String? = null,
     val classicType: String? = null,
     /** Rough battery level, for trackers that broadcast it (Apple Find My items). */
-    val battery: TrackerBattery? = null
+    val battery: TrackerBattery? = null,
+    /** Temperature, humidity and the like, for sensors that broadcast them. */
+    val sensor: SensorReading? = null
 ) {
     val displayName: String
-        get() = nickname?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: "Unknown Node"
+        get() = nickname?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: sensor?.title ?: "Unknown Node"
 }
 
 data class RssiPoint(val address: String, val timeMs: Long, val rssi: Int)

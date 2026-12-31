@@ -24,6 +24,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.stpaulmesh.bluepulse.decoder.AdvertisingPacketDecoder
 import com.stpaulmesh.bluepulse.decoder.BeaconParser
+import com.stpaulmesh.bluepulse.decoder.SensorParser
+import com.stpaulmesh.bluepulse.decoder.SensorReading
 import com.stpaulmesh.bluepulse.decoder.toHex
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.AssignedNumbers
@@ -363,6 +365,9 @@ object ScanManager {
             }
         }
 
+        val sensor = parsed?.let { SensorParser.parse(it, name ?: previous?.name, address) }
+            ?.mergedWith(previous?.sensor, now) ?: previous?.sensor
+
         records[address] = DeviceRecord(
             address = address,
             name = name ?: previous?.name,
@@ -378,12 +383,14 @@ object ScanManager {
             isTrusted = settings.isTrusted(address),
             possibleFollower = flagged || previous?.possibleFollower == true,
             kind = RadioKind.LE,
-            companyName = AssignedNumbers.company(parsed?.manufacturerId),
+            // Govee sends under Nokia's and Apple's numbers, so a sensor's own maker goes first.
+            companyName = sensor?.brand ?: AssignedNumbers.company(parsed?.manufacturerId),
             beacon = parsed?.let { BeaconParser.parse(it) } ?: previous?.beacon,
             advIntervalMs = interval,
             isFavorite = fav != null,
             nickname = fav?.nickname,
-            battery = battery ?: previous?.battery?.takeIf { previous.trackerType == trackerType }
+            battery = battery ?: previous?.battery?.takeIf { previous.trackerType == trackerType },
+            sensor = sensor
         )
     }
 
@@ -488,7 +495,12 @@ object ScanManager {
         reception.tick(now, valid)
         fixProbe?.tick(now, valid)
         records.entries.removeIf {
-            val limit = if (it.value.kind == RadioKind.CLASSIC) FORGET_CLASSIC_AFTER_MS else FORGET_AFTER_MS
+            val limit = when {
+                it.value.kind == RadioKind.CLASSIC -> FORGET_CLASSIC_AFTER_MS
+                // Battery sensors can sleep for minutes between packets.
+                it.value.sensor != null -> SensorReading.KEEP_MS
+                else -> FORGET_AFTER_MS
+            }
             now - it.value.lastSeenMs > limit
         }
         rssiHistory.keys.removeIf { !records.containsKey(it) }

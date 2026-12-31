@@ -152,6 +152,8 @@ fun DeviceDetailScreen(
                 }
             }
 
+            d.sensor?.let { SensorCard(it, d.lastSeenMs) }
+
             Button(onClick = onFind, modifier = Modifier.fillMaxWidth()) {
                 Text("Find this device (direction pointer)")
             }

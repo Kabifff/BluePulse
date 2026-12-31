@@ -40,6 +40,17 @@ class DeviceDisplayTest {
         assertEquals(DeviceCategory.OTHER, category(null))
     }
 
+    @Test fun sensorsComeBeforeBeacons() {
+        assertEquals(DeviceCategory.SENSOR, DeviceCategory.of(TrackerType.STANDARD_BLE, true, null, "GVH5075_2762", isSensor = true))
+        assertEquals(DeviceCategory.TRACKER, DeviceCategory.of(TrackerType.TILE, false, null, null, isSensor = true))
+    }
+
+    @Test fun agoTurnsToMinutes() {
+        assertEquals("0s ago", shortAgo(-5))
+        assertEquals("119s ago", shortAgo(119_999))
+        assertEquals("2\u00A0min ago", shortAgo(120_000))
+    }
+
     @Test fun categoryFromTheName() {
         for (n in listOf("Galaxy Buds2 Pro", "Pixel Buds Pro", "JBL Flip 6", "LE-Bose QC45", "WH-1000XM5")) assertEquals(n, DeviceCategory.AUDIO, category(n))
         for (n in listOf("Pixel Watch 2", "Galaxy Watch6")) assertEquals(n, DeviceCategory.WATCH, category(n))

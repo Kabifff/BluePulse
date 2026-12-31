@@ -31,7 +31,7 @@ class ScanDataCsvExporter(private val context: Context) {
             val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
 
             FileWriter(file).use { writer ->
-                writer.append("MAC_Address,Name,Custom_Name,Radio,Maker,RSSI_dBm,Est_Distance_m,Tx_Power,Adv_Interval_ms,Beacon,Tracker_Type,Favorite,Trusted,Times_Seen,First_Seen,Last_Seen,Raw_Advertisement_Hex\n")
+                writer.append("MAC_Address,Name,Custom_Name,Radio,Maker,RSSI_dBm,Est_Distance_m,Tx_Power,Adv_Interval_ms,Beacon,Tracker_Type,Favorite,Trusted,Times_Seen,First_Seen,Last_Seen,Raw_Advertisement_Hex,Sensor\n")
                 devices.forEach { d ->
                     writer.append(
                         listOf(
@@ -51,7 +51,9 @@ class ScanDataCsvExporter(private val context: Context) {
                             d.seenCount.toString(),
                             timeFmt.format(Date(d.firstSeenMs)),
                             timeFmt.format(Date(d.lastSeenMs)),
-                            d.rawHex
+                            d.rawHex,
+                            // Always °C with a decimal point, so files from different phones compare.
+                            d.sensor?.let { s -> s.title + " " + s.values.joinToString("; ") { "${it.label}=${it.format(false, locale = Locale.US)}" } }?.trim().orEmpty()
                         ).joinToString(",") { csvField(it) }
                     ).append("\n")
                 }

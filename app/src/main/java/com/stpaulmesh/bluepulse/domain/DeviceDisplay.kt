@@ -23,9 +23,16 @@ fun roughDistance(meters: Double): String? = when {
     else -> "about ${(meters / 10).roundToInt() * 10}\u00A0m"
 }
 
+/** "12s ago", then whole minutes once seconds stop being useful. */
+fun shortAgo(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s < 120) "${s}s ago" else "${s / 60}\u00A0min ago"
+}
+
 /** What a device probably is, for its icon. */
 enum class DeviceCategory(val label: String) {
     TRACKER("Tracker"),
+    SENSOR("Sensor"),
     BEACON("Beacon"),
     AUDIO("Audio device"),
     WATCH("Watch"),
@@ -43,10 +50,11 @@ enum class DeviceCategory(val label: String) {
         private val PHONE_NAMES = Regex("""\b(iphone|pixel \d+\w*|galaxy [saz]\d+\w*)\b""", RegexOption.IGNORE_CASE)
 
         /** [name] is the name the device sends, not the user's own: "Watch bag" isn't a watch. */
-        fun of(tracker: TrackerType, isBeacon: Boolean, classicType: String?, name: String?): DeviceCategory {
+        fun of(tracker: TrackerType, isBeacon: Boolean, classicType: String?, name: String?, isSensor: Boolean = false): DeviceCategory {
             val n = name.orEmpty()
             return when {
                 tracker.isTracker -> TRACKER
+                isSensor -> SENSOR // before beacons: Govee thermometers send an iBeacon too
                 isBeacon -> BEACON
                 classicType == "Audio / video" -> AUDIO
                 classicType == "Computer" -> COMPUTER

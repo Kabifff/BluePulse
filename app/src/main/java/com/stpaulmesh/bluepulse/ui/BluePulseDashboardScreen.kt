@@ -76,6 +76,7 @@ import com.stpaulmesh.bluepulse.domain.InterferenceLevel
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.TrackerAlert
 import com.stpaulmesh.bluepulse.domain.roughDistance
+import com.stpaulmesh.bluepulse.domain.shortAgo
 import com.stpaulmesh.bluepulse.domain.shortMaker
 import com.stpaulmesh.bluepulse.ui.theme.DotHigh
 import com.stpaulmesh.bluepulse.ui.theme.DotLow
@@ -106,6 +107,7 @@ fun BluePulseDashboardScreen(
     var onlyFavorites by rememberSaveable { mutableStateOf(false) }
     var onlyTrackers by rememberSaveable { mutableStateOf(false) }
     var onlyBeacons by rememberSaveable { mutableStateOf(false) }
+    var onlySensors by rememberSaveable { mutableStateOf(false) }
     var onlyConnectable by rememberSaveable { mutableStateOf(false) }
     var onlyNamed by rememberSaveable { mutableStateOf(false) }
     var hideTrusted by rememberSaveable { mutableStateOf(false) }
@@ -122,6 +124,7 @@ fun BluePulseDashboardScreen(
             (!onlyFavorites || it.isFavorite) &&
             (!onlyTrackers || it.trackerType.isTracker) &&
             (!onlyBeacons || it.beacon != null) &&
+            (!onlySensors || it.sensor != null) &&
             (!onlyConnectable || it.isConnectable) &&
             (!onlyNamed || it.name != null || it.nickname != null) &&
             (!hideTrusted || !it.isTrusted)
@@ -133,7 +136,7 @@ fun BluePulseDashboardScreen(
             SortOrder.FIRST_SEEN -> list.sortedBy { it.firstSeenMs }
         }
     }.sortedByDescending { it.isFavorite } // favorites always first
-    val activeFilters = listOf(onlyFavorites, onlyTrackers, onlyBeacons, onlyConnectable, onlyNamed, hideTrusted).count { it } +
+    val activeFilters = listOf(onlyFavorites, onlyTrackers, onlyBeacons, onlySensors, onlyConnectable, onlyNamed, hideTrusted).count { it } +
         (if (minRssi > -100f) 1 else 0)
     val now = System.currentTimeMillis()
 
@@ -235,6 +238,7 @@ fun BluePulseDashboardScreen(
                             FilterChip(onlyFavorites, { onlyFavorites = !onlyFavorites }, label = { Text("Favorites") })
                             FilterChip(onlyTrackers, { onlyTrackers = !onlyTrackers }, label = { Text("Trackers") })
                             FilterChip(onlyBeacons, { onlyBeacons = !onlyBeacons }, label = { Text("Beacons") })
+                            FilterChip(onlySensors, { onlySensors = !onlySensors }, label = { Text("Sensors") })
                             FilterChip(onlyConnectable, { onlyConnectable = !onlyConnectable }, label = { Text("Connectable") })
                             FilterChip(onlyNamed, { onlyNamed = !onlyNamed }, label = { Text("Has a name") })
                             FilterChip(hideTrusted, { hideTrusted = !hideTrusted }, label = { Text("Hide trusted") })
@@ -386,8 +390,8 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
 private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
     val unnamed = device.nickname.isNullOrBlank() && device.name.isNullOrBlank()
     val isTracker = device.trackerType.isTracker
-    val category = remember(device.trackerType, device.beacon != null, device.classicType, device.name) {
-        DeviceCategory.of(device.trackerType, device.beacon != null, device.classicType, device.name)
+    val category = remember(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null) {
+        DeviceCategory.of(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null)
     }
     Card(
         modifier = Modifier
@@ -412,21 +416,30 @@ private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                val ago = ((now - device.lastSeenMs) / 1000).coerceAtLeast(0)
+                val fahrenheit = usesFahrenheit()
+                device.sensor?.headline(fahrenheit)?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                }
                 Text(
                     listOfNotNull(
                         // Nothing else tells two unnamed devices apart.
                         if (unnamed) device.address else null,
-                        device.companyName?.let(::shortMaker).takeUnless { unnamed && isTracker },
+                        device.companyName?.let(::shortMaker).takeUnless { unnamed && (isTracker || device.sensor?.brand != null) },
                         roughDistance(device.estimatedDistanceMeters),
-                        "${ago}s ago"
+                        shortAgo(now - device.lastSeenMs)
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 val beacon = device.beacon
                 val classic = device.kind == RadioKind.CLASSIC
-                if (device.possibleFollower || (isTracker && !unnamed) || beacon != null || classic || device.isTrusted) {
+                val locked = device.sensor?.let { it.encrypted && it.values.isEmpty() } == true
+                if (device.possibleFollower || (isTracker && !unnamed) || beacon != null || classic || device.isTrusted || locked) {
                     FlowRow(
                         Modifier.padding(top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -435,6 +448,7 @@ private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
                         if (device.possibleFollower) Badge("Following you?", TrackerAccent)
                         if (isTracker && !unnamed) Badge(device.trackerType.label, TrackerAccent)
                         if (beacon != null) Badge(beacon.kind, MaterialTheme.colorScheme.tertiary)
+                        if (locked) Badge("Encrypted sensor", MaterialTheme.colorScheme.secondary)
                         if (classic) Badge("Classic", MaterialTheme.colorScheme.secondary)
                         if (device.isTrusted) Badge("Trusted", LevelLow)
                     }
