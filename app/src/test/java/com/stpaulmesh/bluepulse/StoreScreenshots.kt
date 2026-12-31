@@ -400,4 +400,9 @@ class StoreScreenshots {
         compose.onAllNodes(hasText("Safe places", substring = true)).onFirst().performScrollTo()
         compose.waitForIdle()
     }
+    @Test fun c16_backup() = shoot("c16_backup", store = false) {
+        tab("Settings")
+        compose.onAllNodes(hasText("Save backup…")).onFirst().performScrollTo()
+        compose.waitForIdle()
+    }
 }

@@ -6,7 +6,8 @@
    the same version for `APP_VERSION` in `bluepulse_windows/bluepulse_desktop.py` and `VERSION` in
    `bluepulse_windows/installer/bluepulse.nsi`.
 2. Add `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt` (500 characters at most),
-   which F-Droid shows as "What's new".
+   which F-Droid shows as "What's new". The release page starts with it too, followed by
+   `store/release-notes.md` (download and upgrade notes).
 3. Add the new version to `store/fdroid/com.stpaulmesh.bluepulse.yml` (a `Builds` entry, and
    `CurrentVersion` / `CurrentVersionCode`).
 4. Merge to `main`. The Release workflow sees the new version, tags the commit `v<versionName>`,
@@ -25,7 +26,7 @@ from GitHub, or the other way round, because the signing keys differ.
 
 Files:
 - `fdroid/com.stpaulmesh.bluepulse.yml`: the build recipe. It builds `v1.1.1`, the first version
-  made for F-Droid, `v1.2.0`, `v1.3.0` (the first with flavors), `v1.4.0`, `v1.5.0`, `v1.5.1` and `v1.6.0`; those tags must exist first (the Release
+  made for F-Droid, `v1.2.0`, `v1.3.0` (the first with flavors), `v1.4.0`, `v1.5.0`, `v1.5.1`, `v1.6.0` and `v1.7.0`; those tags must exist first (the Release
   workflow makes them when each version is merged).
 - `fastlane/metadata/android/en-US/`: store text, icon and screenshots. F-Droid reads them from the
   repo. The screenshots are the real screens drawn with made-up devices; after changing a screen,
