@@ -64,6 +64,7 @@ import com.stpaulmesh.bluepulse.domain.FixProbe
 import com.stpaulmesh.bluepulse.domain.FoundTag
 import com.stpaulmesh.bluepulse.domain.wifiFacts
 import com.stpaulmesh.bluepulse.domain.InterferenceSourceAnalyzer
+import com.stpaulmesh.bluepulse.domain.NoiseHour
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.MakerApp
 import com.stpaulmesh.bluepulse.domain.MakerApps
@@ -257,6 +258,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun refreshWifi() = WifiScanner.refresh()
     fun routerUrl(): String? = WifiScanner.routerAddress()?.let { "http://$it" }
     fun receptionHistory() = ScanManager.receptionHistory()
+    val noiseHours: StateFlow<List<NoiseHour>> = ScanManager.noiseHistory.hours
+    fun clearNoiseHistory() = ScanManager.noiseHistory.clear()
 
     private val _beaconStatus = MutableStateFlow(BeaconStatus())
     val beaconStatus: StateFlow<BeaconStatus> = _beaconStatus

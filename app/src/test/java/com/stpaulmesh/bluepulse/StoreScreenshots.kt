@@ -471,4 +471,37 @@ class StoreScreenshots {
     @Test fun c27_sensor_page() = shoot("c27_sensor_page", dark = false, store = false, before = ::homeSensors) { onlySensors(); open("RuuviTag") }
     @Test fun c28_sensor_locked() = shoot("c28_sensor_locked", store = false, before = ::homeSensors) { onlySensors(); open("Xiaomi CGG1") }
     @Test fun c29_sensor_page_large() = shoot("c29_sensor_page_large", store = false, fontScale = 1.6f, before = ::homeSensors) { onlySensors(); open("RuuviTag") }
+
+    /** Three weeks at home: quiet mornings, busy evenings, busiest on Fridays, and a microwave oven at six. */
+    private fun noise(days: Int) {
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now(zone)
+        val byHour = mapOf(6 to 4, 7 to 7, 8 to 11, 9 to 12, 10 to 10, 11 to 11, 12 to 15, 13 to 13, 14 to 12, 15 to 14, 16 to 17, 17 to 21, 18 to 25, 19 to 24, 20 to 20, 21 to 15, 22 to 9, 23 to 5)
+        for (back in days downTo 1) {
+            val date = today.minusDays(back.toLong())
+            val friday = date.dayOfWeek == java.time.DayOfWeek.FRIDAY
+            byHour.filterKeys { (it * 7 + back) % 5 != 0 }.forEach { (hour, usual) ->
+                val from = date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+                repeat(90) { ScanManager.noiseHistory.second(from + it * 1000L, usual + (hour * 3 + back) % 4 + if (friday) 6 else 0) }
+                if (hour == 18 && back % 3 == 0) ScanManager.noiseHistory.drop(from)
+            }
+        }
+        ScanManager.noiseHistory.flush()
+    }
+    private fun noiseHistory(name: String, days: Int = 21, dark: Boolean = true, fontScale: Float = 1f, scroll: String? = null) = shoot(
+        name, dark, store = false, fontScale = fontScale, before = { noise(days) }
+    ) {
+        interference(); open("See history")
+        scroll?.let { compose.onAllNodes(hasText(it)).onFirst().performScrollTo() }
+        compose.waitForIdle()
+    }
+    @Test fun c30_noise() = noiseHistory("c30_noise")
+    @Test fun c31_noise_light() = noiseHistory("c31_noise_light", dark = false, scroll = "Clear history")
+    @Test fun c32_noise_large() = noiseHistory("c32_noise_large", dark = false, fontScale = 1.6f, scroll = "Clear history")
+    @Test fun c33_noise_learning() = noiseHistory("c33_noise_learning", days = 1)
+    @Test fun c34_noise_card() = shoot("c34_noise_card", store = false, before = { noise(21) }) {
+        interference()
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("See history"))
+        compose.waitForIdle()
+    }
 }

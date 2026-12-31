@@ -29,6 +29,8 @@ import com.stpaulmesh.bluepulse.decoder.SensorReading
 import com.stpaulmesh.bluepulse.decoder.toHex
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.AssignedNumbers
+import com.stpaulmesh.bluepulse.domain.BurstDetector
+import com.stpaulmesh.bluepulse.domain.DropCounter
 import com.stpaulmesh.bluepulse.domain.FindMyBattery
 import com.stpaulmesh.bluepulse.domain.FixProbe
 import com.stpaulmesh.bluepulse.domain.ReceptionMeter
@@ -67,6 +69,7 @@ object ScanManager {
     private const val FORGET_AFTER_MS = 60_000L
     private const val FORGET_CLASSIC_AFTER_MS = 5 * 60_000L
     private const val HISTORY_MS = 2 * 60_000L
+    private const val DROPS_EVERY_MS = 10_000L
     private const val WIDGET_MIN_INTERVAL_MS = 15_000L
     private const val FAVORITE_ABSENT_MS = 2 * 60_000L
     private const val LEFT_BEHIND_MS = 2 * 60_000L
@@ -76,6 +79,9 @@ object ScanManager {
     private lateinit var appContext: Context
     private lateinit var settings: SettingsStore
     lateinit var trackerHistory: TrackerHistoryStore
+        private set
+    /** How busy each hour was. */
+    lateinit var noiseHistory: NoiseHistoryStore
         private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -99,6 +105,8 @@ object ScanManager {
     private val reception = ReceptionMeter()
     /** Set while the before/after test is measuring. */
     @Volatile var fixProbe: FixProbe? = null
+    private val dropCounter = DropCounter()
+    private var dropsCheckedMs = 0L
     private var scanStartedMs = 0L
     private var lastAsleepMs = 0L
 
@@ -119,6 +127,7 @@ object ScanManager {
         appContext = context.applicationContext
         settings = settingsStore
         trackerHistory = TrackerHistoryStore(appContext)
+        noiseHistory = NoiseHistoryStore(appContext)
         AssignedNumbers.load(appContext)
     }
 
@@ -170,6 +179,7 @@ object ScanManager {
         _state.update { it.copy(isScanning = false) }
         KeyFinders.stopWatching()
         trackerHistory.save()
+        noiseHistory.flush()
         scope.launch { ScanLog.flush() }
         scope.launch { WidgetUpdater.push(appContext, "IDLE", 0, force = true) }
     }
@@ -489,6 +499,15 @@ object ScanManager {
 
     // ---------------------------------------------------------------- publishing
 
+    /** Adds this second to the interference history. */
+    private fun recordNoise(now: Long, devices: Int) {
+        // It takes a full window to hear everyone, so the count is too low just after a start or a wake-up.
+        if (now - scanStartedMs > ACTIVE_WINDOW_MS && now - lastAsleepMs > ACTIVE_WINDOW_MS) noiseHistory.second(now, devices)
+        if (now - dropsCheckedMs in 0 until DROPS_EVERY_MS) return
+        dropsCheckedMs = now
+        dropCounter.newDrops(BurstDetector.detect(reception.history(), now)).forEach { noiseHistory.drop(it) }
+    }
+
     private fun publish() {
         val now = System.currentTimeMillis()
         val valid = receptionValid(now)
@@ -511,6 +530,7 @@ object ScanManager {
             it.kind == RadioKind.LE && !it.isTrusted && now - it.lastSeenMs <= ACTIVE_WINDOW_MS
         }
         val report = analyzer.analyze(active.map { RssiSample(it.address, it.rssi) }, now)
+        if (valid) recordNoise(now, report.deviceCount)
 
         _state.update {
             it.copy(
