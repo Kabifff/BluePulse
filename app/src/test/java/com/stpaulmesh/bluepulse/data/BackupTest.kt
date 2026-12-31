@@ -337,6 +337,19 @@ class BackupTest {
         assertEquals(1, JSONArray(context.getSharedPreferences("bluepulse_found_tags", 0).getString("found_tags_json", "")).length())
     }
 
+    @Test
+    fun trackerVisitsComeBack_andImpossibleOnesDont() {
+        fun entry(vararg v: TrackerVisit) =
+            TrackerHistoryEntry(TAG, TrackerType.AIR_TAG, 1, 2, 3, listOf(GeoPoint(1.5, 2.5)), true, v.toList())
+        val good = BackupData(trackerHistory = listOf(entry(TrackerVisit(1, 1), TrackerVisit(1, 2, 2, -60, GeoPoint(1.5, 2.5), 15, 1_000))))
+        val macros = listOf(Macro("A", "b")) // so the file isn't empty
+        assertEquals(good, BackupCodec.decode(BackupCodec.encode(good, 1)).data)
+        for (bad in listOf(TrackerVisit(2, 1), TrackerVisit(1, 2, 0), TrackerVisit(1, 2, 1, -60, GeoPoint(95.0, 0.0)))) {
+            val read = BackupCodec.decode(BackupCodec.encode(BackupData(macros = macros, trackerHistory = listOf(entry(bad))), 1))
+            assertEquals(1, read.skipped)
+        }
+    }
+
     private companion object {
         const val KEYS = "AA:BB:CC:00:00:01"
         const val HEADSET = "AA:BB:CC:00:00:02"

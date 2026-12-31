@@ -17,18 +17,24 @@ import android.location.Location
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import com.stpaulmesh.bluepulse.domain.GeoPoint
+import kotlin.math.roundToInt
 
 /**
  * The phone's most recent known position, if Location permission was granted. Uses Android's
  * cached fix (no GPS is switched on by Blue Pulse), so it's approximate and costs no battery.
  */
 object LocationHelper {
-    private var cached: GeoPoint? = null
+    /** A position, when Android worked it out, and how far off it may be. */
+    data class Fix(val point: GeoPoint, val timeMs: Long, val accuracyM: Int?)
+
+    private var cached: Fix? = null
     private var cachedAt = 0L
+
+    fun lastKnown(context: Context): GeoPoint? = lastFix(context)?.point
 
     @Synchronized
     @SuppressLint("MissingPermission")
-    fun lastKnown(context: Context): GeoPoint? {
+    fun lastFix(context: Context): Fix? {
         val now = System.currentTimeMillis()
         if (now - cachedAt < 30_000) return cached
         cachedAt = now
@@ -44,7 +50,9 @@ object LocationHelper {
             lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
                 .maxByOrNull { it.time }
         }.getOrNull()
-        cached = best?.takeIf { now - it.time < 30 * 60_000 }?.let { GeoPoint(it.latitude, it.longitude) }
+        cached = best?.takeIf { now - it.time < 30 * 60_000 }?.let {
+            Fix(GeoPoint(it.latitude, it.longitude), it.time, if (it.hasAccuracy()) it.accuracy.roundToInt() else null)
+        }
         return cached
     }
 }

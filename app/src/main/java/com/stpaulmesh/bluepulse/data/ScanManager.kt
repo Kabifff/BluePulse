@@ -319,7 +319,8 @@ object ScanManager {
         if (battery != null && fav?.owned == true) settings.setFavoriteBattery(address, battery.name)
         // Your own trackers (the Tile on your keys) don't need "following you" checks or history.
         if (trackerType.isTracker && fav?.owned != true) {
-            val where = LocationHelper.lastKnown(appContext)
+            val fix = LocationHelper.lastFix(appContext)
+            val where = fix?.point
             val alert = trackerEngine.recordSighting(address, trackerType, now, where)
             flagged = alert?.isFollowingUser == true
             if (alert != null && flagged) {
@@ -333,7 +334,10 @@ object ScanManager {
                     trackerHistoryLastWrite.values.removeIf { now - it > TRACKER_HISTORY_EVERY_MS }
                 }
                 trackerHistoryLastWrite[address] = now
-                trackerHistory.record(address, trackerType, now, where, flagged)
+                trackerHistory.record(
+                    address, trackerType, now, where, flagged, result.rssi,
+                    accuracyM = fix?.accuracyM, fixAgeMs = fix?.let { (now - it.timeMs).coerceAtLeast(0) } ?: 0
+                )
             }
         }
 

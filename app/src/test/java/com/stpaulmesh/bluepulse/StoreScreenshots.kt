@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.unit.Density
@@ -178,7 +179,7 @@ class StoreScreenshots {
         val tags = ScanManager.trackerHistory
         tags.clear()
         listOf(GeoPoint(44.9537, -93.0900), GeoPoint(44.9466, -93.1094), GeoPoint(44.9177, -93.1835)).forEachIndexed { i, place ->
-            repeat(4) { k -> tags.record("D8:3A:7C:55:19:E1", TrackerType.AIR_TAG, now - (27 - i * 9 - k) * min, place, flagged = i == 2) }
+            repeat(4) { k -> tags.record("D8:3A:7C:55:19:E1", TrackerType.AIR_TAG, now - (27 - i * 9 - k) * min, place, flagged = i == 2, rssi = -58 - i, accuracyM = 20) }
         }
         tags.record("E1:9C:42:7A:0B:33", TrackerType.SMART_TAG, now - 3 * 60 * min, GeoPoint(44.9407, -93.0979), flagged = false)
 
@@ -429,4 +430,17 @@ class StoreScreenshots {
         compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Before/after test"))
         compose.waitForIdle()
     }
+    private fun trackerReport(scroll: Int) {
+        tab("Trackers")
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText("Report"))
+        compose.onAllNodes(hasText("Report")).onFirst().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Trackers in the report")).fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(800)
+        compose.waitForIdle()
+        if (scroll > 0) compose.onAllNodes(hasScrollAction()).onFirst().performScrollToIndex(scroll)
+        compose.waitForIdle()
+    }
+    @Test fun c22_report() = shoot("c22_report", store = false) { trackerReport(0) }
+    @Test fun c23_report_preview() = shoot("c23_report_preview", dark = false, store = false) { trackerReport(9) }
+    @Test fun c24_report_large() = shoot("c24_report_large", dark = false, store = false, fontScale = 1.6f) { trackerReport(0) }
 }

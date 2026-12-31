@@ -23,6 +23,24 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 
+/**
+ * A stretch of time a tracker was heard in one place, with no gap over [TrackerHistoryStore.VISIT_GAP_MS].
+ * [where] is the phone's position, null if it wasn't known.
+ */
+data class TrackerVisit(
+    val firstMs: Long,
+    val lastMs: Long,
+    /** Times it was written down, at most once every 30 seconds. */
+    val count: Int = 1,
+    /** The strongest signal written down, in dBm. */
+    val rssi: Int? = null,
+    val where: GeoPoint? = null,
+    /** How far off [where] may be, in meters. */
+    val accuracyM: Int? = null,
+    /** How old the position already was when the tracker was heard. */
+    val fixAgeMs: Long = 0
+)
+
 data class TrackerHistoryEntry(
     val address: String,
     val type: TrackerType,
@@ -30,7 +48,9 @@ data class TrackerHistoryEntry(
     val lastSeenMs: Long,
     val timesSeen: Int,
     val places: List<GeoPoint>,
-    val flagged: Boolean
+    val flagged: Boolean,
+    /** Oldest first. Empty for trackers recorded before Blue Pulse 1.8, which kept places without their times. */
+    val visits: List<TrackerVisit> = emptyList()
 )
 
 internal fun TrackerHistoryEntry.toJson(): JSONObject = JSONObject().apply {
@@ -43,7 +63,23 @@ internal fun TrackerHistoryEntry.toJson(): JSONObject = JSONObject().apply {
     put("places", JSONArray().apply {
         places.forEach { p -> put(JSONArray().put(p.lat).put(p.lon)) }
     })
+    if (visits.isNotEmpty()) put("visits", JSONArray(visits.map { it.toJson() }))
 }
+
+/** A plain list instead of names, since there can be thousands: first, last, count, rssi, lat, lon, accuracy, age. */
+private fun TrackerVisit.toJson(): JSONArray = JSONArray().put(firstMs).put(lastMs).put(count).put(rssi ?: JSONObject.NULL).apply {
+    where?.let { put(it.lat).put(it.lon).put(accuracyM ?: JSONObject.NULL).put(fixAgeMs) }
+}
+
+private fun trackerVisitFromJson(a: JSONArray) = TrackerVisit(
+    firstMs = a.getLong(0),
+    lastMs = a.getLong(1),
+    count = a.getInt(2),
+    rssi = if (a.isNull(3)) null else a.getInt(3),
+    where = if (a.length() > 4) GeoPoint(a.getDouble(4), a.getDouble(5)) else null,
+    accuracyM = if (a.isNull(6)) null else a.getInt(6),
+    fixAgeMs = a.optLong(7)
+)
 
 internal fun trackerHistoryEntryFromJson(o: JSONObject): TrackerHistoryEntry {
     val pl = o.optJSONArray("places") ?: JSONArray()
@@ -54,7 +90,8 @@ internal fun trackerHistoryEntryFromJson(o: JSONObject): TrackerHistoryEntry {
     val type = runCatching { TrackerType.valueOf(o.getString("type")) }.getOrDefault(TrackerType.UNKNOWN_TRACKER)
     return TrackerHistoryEntry(
         o.getString("address"), type, o.getLong("first"), o.getLong("last"),
-        o.getInt("count"), places, o.optBoolean("flagged")
+        o.getInt("count"), places, o.optBoolean("flagged"),
+        o.optJSONArray("visits")?.let { v -> List(v.length()) { trackerVisitFromJson(v.getJSONArray(it)) } }.orEmpty()
     )
 }
 
@@ -62,7 +99,11 @@ internal fun trackerHistoryEntryFromJson(o: JSONObject): TrackerHistoryEntry {
  * Trackers detected so far, kept on this phone only (never uploaded). Many trackers change address, so
  * past [maxEntries] the ones seen longest ago make room, those that seemed to follow you last.
  */
-class TrackerHistoryStore(context: Context, private val maxEntries: Int = 1_000) {
+class TrackerHistoryStore(
+    context: Context,
+    private val maxEntries: Int = 1_000,
+    private val maxVisits: Int = 10_000
+) {
     /** Writes to a new file and swaps it in, so a crash or full disk can't leave half a history behind. */
     private val file = AtomicFile(File(context.filesDir, "tracker_history.json"))
     private val entries = LinkedHashMap<String, TrackerHistoryEntry>()
@@ -77,8 +118,14 @@ class TrackerHistoryStore(context: Context, private val maxEntries: Int = 1_000)
     }
 
     @Synchronized
-    fun record(address: String, type: TrackerType, nowMs: Long, where: GeoPoint?, flagged: Boolean) {
+    fun record(
+        address: String, type: TrackerType, nowMs: Long, where: GeoPoint?, flagged: Boolean,
+        rssi: Int? = null, accuracyM: Int? = null, fixAgeMs: Long = 0
+    ) {
         val e = entries[address]
+        val nowFlagged = flagged || (e?.flagged ?: false)
+        val visit = TrackerVisit(nowMs, nowMs, 1, rssi, where, accuracyM.takeIf { where != null }, if (where != null) fixAgeMs else 0)
+        val visits = e?.visits.orEmpty().withVisit(visit)
         val places = e?.places.orEmpty().withPlace(where)
         entries[address] = TrackerHistoryEntry(
             address = address,
@@ -87,14 +134,45 @@ class TrackerHistoryStore(context: Context, private val maxEntries: Int = 1_000)
             lastSeenMs = nowMs,
             timesSeen = (e?.timesSeen ?: 0) + 1,
             places = places,
-            flagged = flagged || (e?.flagged ?: false)
+            flagged = nowFlagged,
+            visits = visits.latest(nowFlagged)
         )
+        if (visits.size > (e?.visits?.size ?: 0)) makeRoomForVisits()
         if (entries.size > maxEntries) {
             entries.values.filter { it.address != address }.minWithOrNull(FIRST_TO_GO)?.let { entries.remove(it.address) }
         }
         dirty = true
         publish()
         if (nowMs - lastSave > 30_000) save()
+    }
+
+    /** Makes the last visit longer, or starts a new one after a gap or a move. */
+    private fun List<TrackerVisit>.withVisit(now: TrackerVisit): List<TrackerVisit> {
+        val last = lastOrNull() ?: return listOf(now)
+        val here = last.where
+        val samePlace = if (here == null || now.where == null) here == now.where
+        else TrackerDetectorEngine.distanceMeters(here, now.where) < 400.0
+        // Also when the phone's clock was set back: a visit can't end before it starts.
+        if (!samePlace || now.firstMs - last.lastMs !in 0..VISIT_GAP_MS) return this + now
+        val best = if (now.where != null && now.fixAgeMs < last.fixAgeMs) now else last // the freshest position
+        return dropLast(1) + last.copy(
+            lastMs = now.lastMs, count = last.count + 1,
+            rssi = listOfNotNull(last.rssi, now.rssi).maxOrNull(),
+            where = best.where, accuracyM = best.accuracyM, fixAgeMs = best.fixAgeMs
+        )
+    }
+
+    private fun List<TrackerVisit>.latest(flagged: Boolean) = takeLast(if (flagged) MAX_VISITS_FLAGGED else MAX_VISITS)
+
+    /** Keeps the file (and a backup of it) small: trackers that matter least lose their visits first. */
+    private fun makeRoomForVisits() {
+        var extra = entries.values.sumOf { it.visits.size } - maxVisits
+        if (extra <= 0) return
+        for (e in entries.values.filter { it.visits.isNotEmpty() }.sortedWith(FIRST_TO_GO)) {
+            entries[e.address] = e.copy(visits = e.visits.drop(extra))
+            extra -= e.visits.size
+            if (extra <= 0) return
+        }
     }
 
     /** Adds [where], unless it's near a place already in the list. Keeps the latest 20. */
@@ -111,7 +189,7 @@ class TrackerHistoryStore(context: Context, private val maxEntries: Int = 1_000)
         for (b in backup.sortedWith(FIRST_TO_GO.reversed())) {
             val e = entries[b.address]
             if (e == null) {
-                if (entries.size < maxEntries) entries[b.address] = b
+                if (entries.size < maxEntries) entries[b.address] = b.copy(visits = b.visits.latest(b.flagged))
                 continue
             }
             entries[b.address] = TrackerHistoryEntry(
@@ -121,9 +199,12 @@ class TrackerHistoryStore(context: Context, private val maxEntries: Int = 1_000)
                 lastSeenMs = maxOf(b.lastSeenMs, e.lastSeenMs),
                 timesSeen = maxOf(b.timesSeen, e.timesSeen),
                 places = b.places.fold(e.places) { all, p -> if (all.size < 20) all.withPlace(p) else all },
-                flagged = b.flagged || e.flagged
+                flagged = b.flagged || e.flagged,
+                visits = (e.visits + b.visits).groupBy { it.firstMs }.map { (_, same) -> same.maxBy { it.lastMs } }
+                    .sortedBy { it.firstMs }.latest(b.flagged || e.flagged)
             )
         }
+        makeRoomForVisits()
         dirty = true
         publish()
         save()
@@ -180,10 +261,13 @@ class TrackerHistoryStore(context: Context, private val maxEntries: Int = 1_000)
         _history.value = entries.values.sortedByDescending { it.lastSeenMs }
     }
 
-    private companion object {
-        const val TAG = "TrackerHistoryStore"
+    companion object {
+        const val VISIT_GAP_MS = 15 * 60_000L
+        internal const val MAX_VISITS_FLAGGED = 300
+        private const val MAX_VISITS = 30
+        private const val TAG = "TrackerHistoryStore"
 
         /** Which entries make room first: seen longest ago, and those that seemed to follow you last. */
-        val FIRST_TO_GO = compareBy<TrackerHistoryEntry> { it.flagged }.thenBy { it.lastSeenMs }
+        private val FIRST_TO_GO = compareBy<TrackerHistoryEntry> { it.flagged }.thenBy { it.lastSeenMs }
     }
 }

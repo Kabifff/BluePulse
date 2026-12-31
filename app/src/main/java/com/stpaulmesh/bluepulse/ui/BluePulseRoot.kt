@@ -21,6 +21,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
+import android.content.Intent
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -490,6 +495,42 @@ fun BluePulseRoot(
             )
         }
 
+        route.startsWith("report:") -> {
+            val address = route.removePrefix("report:")
+            val history by viewModel.trackerHistory.collectAsStateWithLifecycle()
+            val tags by viewModel.foundTags.collectAsStateWithLifecycle()
+            val safePlaces by viewModel.safePlaces.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            BackHandler { route = "trackers" }
+            TrackerReportScreen(
+                address = address,
+                history = history.filter { favorites[it.address]?.owned != true },
+                foundTags = tags,
+                hasSafePlaces = safePlaces.isNotEmpty(),
+                makeReport = viewModel::trackerReport,
+                onSave = viewModel::saveTrackerReport,
+                onShare = { choice, recorded ->
+                    scope.launch {
+                        val file = viewModel.trackerReportFile(choice, recorded)
+                        if (file == null) {
+                            onMessage("Couldn't write the report.")
+                            return@launch
+                        }
+                        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
+                        val send = Intent(Intent.ACTION_SEND)
+                            .setType("application/pdf")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .putExtra(Intent.EXTRA_SUBJECT, "Bluetooth tracker report")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        context.startActivity(Intent.createChooser(send, "Share tracker report"))
+                    }
+                },
+                onNoPicker = { onMessage("This phone has no file picker.") },
+                onBack = { route = "trackers" }
+            )
+        }
+
         route == "trackers" -> {
             val history by viewModel.trackerHistory.collectAsStateWithLifecycle()
             val keyFinders by viewModel.keyFindersConnected.collectAsStateWithLifecycle()
@@ -517,7 +558,8 @@ fun BluePulseRoot(
                 keyFindersConnected = keyFinders,
                 onWatchChange = { address, on -> withBluetooth { viewModel.setKeyFinderWatch(address, on) } },
                 onOpenFoundTags = if (hasNfc) ({ route = "found" }) else null,
-                canRingTiles = tileAccount.signedIn
+                canRingTiles = tileAccount.signedIn,
+                onReport = { route = "report:$it" }
             )
         }
 
