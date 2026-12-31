@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Android 12 and newer. Scans, places and history stay off Google's servers. They do move along when you set up
-    a new phone from this one, except what only works on this phone: the Tile keys and the connected earbuds.
+    a new phone from this one, except what only works on this phone: the Tile keys, the connected earbuds and a half-done before/after test.
 -->
 <data-extraction-rules>
     <cloud-backup>
@@ -14,5 +14,6 @@
     <device-transfer>
         <exclude domain="sharedpref" path="bluepulse_tile_keys.xml" />
         <exclude domain="sharedpref" path="bluepulse_earbuds.xml" />
+        <exclude domain="sharedpref" path="bluepulse_fix_test.xml" />
     </device-transfer>
 </data-extraction-rules>

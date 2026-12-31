@@ -22,6 +22,7 @@ import com.stpaulmesh.bluepulse.data.BatteryHistoryStore
 import com.stpaulmesh.bluepulse.data.ConnectionHistoryStore
 import com.stpaulmesh.bluepulse.data.ScanLog
 import com.stpaulmesh.bluepulse.data.EarbudsMonitor
+import com.stpaulmesh.bluepulse.data.FixTestStore
 import com.stpaulmesh.bluepulse.data.FoundTagStore
 import com.stpaulmesh.bluepulse.data.KeyFinders
 import com.stpaulmesh.bluepulse.data.ScanManager
@@ -38,12 +39,15 @@ class BluePulseApp : Application() {
         private set
     lateinit var batteryHistory: BatteryHistoryStore
         private set
+    lateinit var fixTest: FixTestStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
         settings = SettingsStore(this)
         connectionHistory = ConnectionHistoryStore(this)
         foundTags = FoundTagStore(this)
+        fixTest = FixTestStore(this)
         ScanManager.init(this, settings)
         KeyFinders.init(this, settings)
         WifiScanner.init(this)

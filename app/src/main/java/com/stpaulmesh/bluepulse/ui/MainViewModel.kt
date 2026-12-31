@@ -58,7 +58,11 @@ import com.stpaulmesh.bluepulse.data.TrackerSoundPlayer
 import com.stpaulmesh.bluepulse.data.WifiScanner
 import com.stpaulmesh.bluepulse.data.WifiState
 import com.stpaulmesh.bluepulse.domain.BleEmitter
+import com.stpaulmesh.bluepulse.data.FixTest
+import com.stpaulmesh.bluepulse.domain.FixComparison
+import com.stpaulmesh.bluepulse.domain.FixProbe
 import com.stpaulmesh.bluepulse.domain.FoundTag
+import com.stpaulmesh.bluepulse.domain.wifiFacts
 import com.stpaulmesh.bluepulse.domain.InterferenceSourceAnalyzer
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.MakerApp
@@ -79,6 +83,7 @@ import com.stpaulmesh.bluepulse.update.AppUpdater
 import com.stpaulmesh.bluepulse.update.UpdateState
 import com.stpaulmesh.bluepulse.update.UpdaterProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
@@ -100,6 +105,9 @@ data class UiState(
     val error: String? = null,
     val autoReconnectEnabled: Boolean = false
 )
+
+/** A before/after measurement in progress. Not [counting] while settling in, or while the scan is held up. */
+data class FixRun(val isAfter: Boolean, val seconds: Double = 0.0, val counting: Boolean = false)
 
 data class BeaconStatus(val active: Boolean = false, val message: String? = null)
 
@@ -189,6 +197,50 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         sourceAnalyzer.analyze(bluetooth, w.aps, w.own, ScanManager.receptionHistory(), now)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    // Before/after test: did a fix help?
+    private val fixStore = (app as BluePulseApp).fixTest
+    val fixTest: StateFlow<FixTest> = fixStore.test
+    private val _fixRun = MutableStateFlow<FixRun?>(null)
+    /** The measurement going on now, if any. */
+    val fixRun: StateFlow<FixRun?> = _fixRun
+    private var fixJob: Job? = null
+
+    /** Measures for a minute. The first time is "before"; with one saved, it's "after". */
+    fun measureFix() {
+        if (fixJob?.isActive == true) return
+        val isAfter = fixTest.value.before != null
+        val probe = FixProbe(System.currentTimeMillis())
+        _fixRun.value = FixRun(isAfter)
+        fixJob = viewModelScope.launch {
+            try {
+                ScanManager.fixProbe = probe
+                while (!probe.done) {
+                    delay(250)
+                    _fixRun.value = FixRun(isAfter, probe.measuredSeconds, probe.counting)
+                }
+                // Read last, so a router's new channel has had time to turn up in the Wi-Fi scan.
+                val reading = probe.reading(System.currentTimeMillis(), interference.value?.let(::wifiFacts).orEmpty()) ?: return@launch
+                if (!isAfter && !FixComparison.usable(reading)) {
+                    _toolMessage.value = "Too few Bluetooth devices were heard to compare. Try again where there are more around."
+                } else {
+                    fixStore.save(if (isAfter) fixTest.value.copy(after = reading) else FixTest(before = reading))
+                }
+            } finally {
+                if (ScanManager.fixProbe === probe) {
+                    ScanManager.fixProbe = null
+                    _fixRun.value = null
+                }
+            }
+        }
+    }
+
+    fun cancelFixRun() { fixJob?.cancel() }
+
+    /** The last result becomes the "before" for trying something else. */
+    fun nextFix() { fixTest.value.after?.let { fixStore.save(FixTest(before = it)) } }
+
+    fun clearFixTest() = fixStore.save(FixTest())
 
     /** Wi-Fi scanning runs only while a screen that needs it is open. */
     fun acquireWifi(fast: Boolean) = WifiScanner.acquire(fast)

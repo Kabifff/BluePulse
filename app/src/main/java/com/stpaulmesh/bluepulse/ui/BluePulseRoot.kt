@@ -275,7 +275,36 @@ fun BluePulseRoot(
             )
         }
 
+        route == "fixtest" -> {
+            val report by viewModel.interference.collectAsStateWithLifecycle()
+            val test by viewModel.fixTest.collectAsStateWithLifecycle()
+            val run by viewModel.fixRun.collectAsStateWithLifecycle()
+            // The same Wi-Fi scanning runs during both measurements, so it can't tip the result.
+            DisposableEffect(Unit) {
+                viewModel.acquireWifi(fast = false)
+                onDispose { viewModel.releaseWifi(fast = false) }
+            }
+            val back = {
+                viewModel.cancelFixRun()
+                route = "interference"
+            }
+            BackHandler { back() }
+            FixTestScreen(
+                test = test,
+                run = run,
+                report = report,
+                isScanning = state.isScanning,
+                onStartScanning = startScan,
+                onMeasure = viewModel::measureFix,
+                onCancel = viewModel::cancelFixRun,
+                onNextFix = viewModel::nextFix,
+                onStartOver = viewModel::clearFixTest,
+                onBack = back
+            )
+        }
+
         route == "interference" -> {
+            val fixTest by viewModel.fixTest.collectAsStateWithLifecycle()
             val report by viewModel.interference.collectAsStateWithLifecycle()
             val wifi by viewModel.wifiState.collectAsStateWithLifecycle()
             DisposableEffect(Unit) {
@@ -310,6 +339,8 @@ fun BluePulseRoot(
                 },
                 onAllowWifi = system.requestWifiAccess,
                 onOpenLocationSettings = system.openLocationSettings,
+                fixTestStarted = fixTest.before != null,
+                onFixTest = { route = "fixtest" },
                 bottomBar = bottomBar
             )
         }

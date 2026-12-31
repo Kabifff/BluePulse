@@ -28,6 +28,7 @@ import com.stpaulmesh.bluepulse.decoder.toHex
 import com.stpaulmesh.bluepulse.domain.AdvancedInterferenceAnalyzer
 import com.stpaulmesh.bluepulse.domain.AssignedNumbers
 import com.stpaulmesh.bluepulse.domain.FindMyBattery
+import com.stpaulmesh.bluepulse.domain.FixProbe
 import com.stpaulmesh.bluepulse.domain.ReceptionMeter
 import com.stpaulmesh.bluepulse.domain.ReceptionSecond
 import com.stpaulmesh.bluepulse.domain.RssiSample
@@ -94,6 +95,8 @@ object ScanManager {
     private val leftBehindNotified = ConcurrentHashMap.newKeySet<String>()
     /** Packets heard per second, for spotting interference that no scan can name. */
     private val reception = ReceptionMeter()
+    /** Set while the before/after test is measuring. */
+    @Volatile var fixProbe: FixProbe? = null
     private var scanStartedMs = 0L
     private var lastAsleepMs = 0L
 
@@ -304,6 +307,7 @@ object ScanManager {
             EarbudsMonitor.onAdvertisement(it, result.rssi, now)
         }
         reception.record(address, result.rssi, now)
+        fixProbe?.record(address, result.rssi)
 
         // Trackers
         val trackerType = trackerEngine.inspect(name, bytes, parsed?.allServiceUuids.orEmpty(), parsed?.serviceData.orEmpty())
@@ -476,7 +480,9 @@ object ScanManager {
 
     private fun publish() {
         val now = System.currentTimeMillis()
-        reception.tick(now, receptionValid(now))
+        val valid = receptionValid(now)
+        reception.tick(now, valid)
+        fixProbe?.tick(now, valid)
         records.entries.removeIf {
             val limit = if (it.value.kind == RadioKind.CLASSIC) FORGET_CLASSIC_AFTER_MS else FORGET_AFTER_MS
             now - it.value.lastSeenMs > limit
