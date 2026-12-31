@@ -11,12 +11,13 @@ Blue Pulse shows the Bluetooth devices around you and what's interfering with th
 
 <b>Scanning</b>
 <ul>
-<li>Live Bluetooth LE scan with signal strength, distance, first and last seen, and classic Bluetooth discovery</li>
-<li>Spectrum health rating (low, medium, high, severe) with advice</li>
+<li>Live Bluetooth LE and classic scan with signal strength, distance, first and last seen</li>
+<li>Spectrum health rating with advice</li>
 <li>Filters, sorting, maker names and standard service names</li>
-<li>Packet decoder and beacon decoding: iBeacon, AltBeacon, Eddystone UID, URL and TLM</li>
+<li>Packet and beacon decoding: iBeacon, AltBeacon, Eddystone UID, URL and TLM</li>
 <li>Readings from BTHome, Ruuvi, Govee and Xiaomi sensors, without connecting</li>
-<li>CSV export, background monitoring, widgets, and an optional scan log with charts and JSON export</li>
+<li>Side-by-side layout on tablets; graphs described for TalkBack</li>
+<li>CSV export, background monitoring, widgets, and an optional scan log with JSON export</li>
 </ul>
 
 <b>Interference</b>
