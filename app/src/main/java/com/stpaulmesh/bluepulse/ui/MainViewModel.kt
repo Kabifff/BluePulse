@@ -83,6 +83,13 @@ import com.stpaulmesh.bluepulse.update.AppUpdater
 import com.stpaulmesh.bluepulse.update.UpdateState
 import com.stpaulmesh.bluepulse.update.UpdaterProvider
 import kotlinx.coroutines.Dispatchers
+import android.os.Build
+import com.stpaulmesh.bluepulse.BuildConfig
+import com.stpaulmesh.bluepulse.export.ReportChoice
+import com.stpaulmesh.bluepulse.export.ReportPdf
+import com.stpaulmesh.bluepulse.export.TrackerReport
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,6 +115,8 @@ data class UiState(
 
 /** A before/after measurement in progress. Not [counting] while settling in, or while the scan is held up. */
 data class FixRun(val isAfter: Boolean, val seconds: Double = 0.0, val counting: Boolean = false)
+
+private const val REPORT_NAME = "BluePulse-tracker-report"
 
 data class BeaconStatus(val active: Boolean = false, val message: String? = null)
 
@@ -407,6 +416,43 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun setFoundTagNote(timeMs: Long, note: String) = foundTagStore.setNote(timeMs, note)
     fun removeFoundTag(timeMs: Long) = foundTagStore.remove(timeMs)
+
+    // Tracker report
+    suspend fun trackerReport(choice: ReportChoice, history: List<TrackerHistoryEntry>): ReportPdf = withContext(Dispatchers.Default) {
+        val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+        val phone = if (Build.MODEL.startsWith(maker, ignoreCase = true)) Build.MODEL else "$maker ${Build.MODEL}"
+        val blocks = TrackerReport(
+            settings.safePlaces.value, "Blue Pulse ${BuildConfig.VERSION_NAME}, $phone, Android ${Build.VERSION.RELEASE}"
+        ).build(choice, history, foundTagStore.tags.value)
+        ReportPdf.of(blocks, footer = "Bluetooth tracker report, made with Blue Pulse")
+    }
+
+    fun saveTrackerReport(uri: Uri, choice: ReportChoice, history: List<TrackerHistoryEntry>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _toolMessage.value = try {
+                val report = trackerReport(choice, history)
+                checkNotNull(app.contentResolver.openOutputStream(uri, "wt")).use(report::writeTo)
+                "Report saved."
+            } catch (e: Exception) {
+                Log.w("MainViewModel", "Couldn't write the report", e)
+                "Couldn't write the report, so that file isn't usable. Try again, or pick another place."
+            }
+        }
+    }
+
+    /** Writes the report where the share sheet can hand it on. The one shared before it is deleted. */
+    suspend fun trackerReportFile(choice: ReportChoice, history: List<TrackerHistoryEntry>): File? = withContext(Dispatchers.IO) {
+        try {
+            val dir = File(app.cacheDir, "shared").apply { mkdirs() }
+            dir.listFiles { f -> f.name.startsWith(REPORT_NAME) }?.forEach { it.delete() }
+            val report = trackerReport(choice, history)
+            File(dir, "$REPORT_NAME-${java.time.LocalDate.now()}.pdf").also { f -> f.outputStream().use(report::writeTo) }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.w("MainViewModel", "Couldn't write the report", e)
+            null
+        }
+    }
 
     // Screens opened from outside (a notification)
     private val _openScreen = MutableStateFlow<String?>(null)

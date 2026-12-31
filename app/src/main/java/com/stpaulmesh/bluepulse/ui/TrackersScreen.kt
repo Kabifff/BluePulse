@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -89,7 +88,9 @@ fun TrackersScreen(
     /** Opens the NFC "found a tracker" screen; null on phones without NFC. */
     onOpenFoundTags: (() -> Unit)? = null,
     /** Signed in to Tile (GitHub build): your own Tiles ring straight from here. */
-    canRingTiles: Boolean = false
+    canRingTiles: Boolean = false,
+    /** Opens the report for a recorded tracker. */
+    onReport: (String) -> Unit = {}
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     var claiming by remember { mutableStateOf<DeviceRecord?>(null) }
@@ -244,6 +245,9 @@ fun TrackersScreen(
                             if (d.isConnectable || d.trackerType == TrackerType.TILE) {
                                 OutlinedButton(onClick = { onRing(d.address) }) { Text("Ring") }
                             }
+                            if (d.possibleFollower && history.any { it.address == d.address }) {
+                                OutlinedButton(onClick = { onReport(d.address) }) { Text("Report") }
+                            }
                             TextButton(onClick = { claiming = d }) { Text("This is mine") }
                         }
                     }
@@ -276,15 +280,13 @@ fun TrackersScreen(
                             "First ${fmt.format(Date(e.firstSeenMs))} • last ${fmt.format(Date(e.lastSeenMs))} • seen ${e.timesSeen}× • ${e.places.size} place(s)",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        if (e.places.isNotEmpty()) {
-                            Row {
-                                e.places.takeLast(3).forEachIndexed { i, p ->
-                                    OutlinedButton(onClick = { onOpenMap(p.lat, p.lon, "${e.type.label} sighting") }) {
-                                        Text("Place ${e.places.size - minOf(3, e.places.size) + i + 1}")
-                                    }
-                                    Spacer(Modifier.width(6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            e.places.takeLast(3).forEachIndexed { i, p ->
+                                OutlinedButton(onClick = { onOpenMap(p.lat, p.lon, "${e.type.label} sighting") }) {
+                                    Text("Place ${e.places.size - minOf(3, e.places.size) + i + 1}")
                                 }
                             }
+                            if (favorites[e.address]?.owned != true) TextButton(onClick = { onReport(e.address) }) { Text("Report") }
                         }
                     }
                 }

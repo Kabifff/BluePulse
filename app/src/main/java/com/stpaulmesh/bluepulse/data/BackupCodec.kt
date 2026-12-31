@@ -188,6 +188,13 @@ object BackupCodec {
         time(e.lastSeenMs)
         require(e.firstSeenMs <= e.lastSeenMs && e.timesSeen > 0 && e.places.size <= 20)
         e.places.forEach { p: GeoPoint -> place(p.lat, p.lon) }
+        require(e.visits.size <= TrackerHistoryStore.MAX_VISITS_FLAGGED)
+        e.visits.forEach { v ->
+            time(v.firstMs)
+            time(v.lastMs)
+            place(v.where?.lat, v.where?.lon)
+            require(v.firstMs <= v.lastMs && v.count > 0 && (v.accuracyM ?: 0) >= 0 && v.fixAgeMs >= 0)
+        }
         return e.copy(address = address(e.address))
     }
 

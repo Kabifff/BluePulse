@@ -76,6 +76,7 @@ On Android it's the **Noise** tab; on Windows, the **Interference** tab next to 
 | One-tap manual tracker scan | ✓ | ✓ (Trackers-only filter) |
 | "Following you" alert: seen for ~10 minutes, or at 3 different places | ✓ | |
 | Tracker history saved on the device, with places to open in Maps | ✓ | |
+| Tracker report: when and where a tracker was heard, as a PDF for the police | ✓ | |
 | Play a sound on a tracker so you can find it (when the tracker allows it) | ✓ | |
 | Find (direction arrow) and Ring buttons on every tracker in the Trackers tab | ✓ | |
 | Finder keeps following a tracker when it changes its Bluetooth address | ✓ | |
@@ -196,6 +197,12 @@ Generic key finders use standard Bluetooth services, so Blue Pulse can work them
 ### Safe places
 
 In **Settings › Safe places**, add places like home or work (100 to 500 m across). While you're at one, the left-behind alert stays quiet. If you then leave without the item, the alert comes once you're away. Blue Pulse uses the phone's last known location for this.
+
+### Tracker report
+
+In **Trackers**, tap **Report** on any tracker in the history. Blue Pulse makes a PDF on the phone with each time the tracker was heard, where the phone was and how accurate that position is, and the strongest signal. Trackers change their address, so you can put several in one report. You can also add a tracker you read by NFC and your own notes. Look over the preview, then save or share it. The exact positions of your safe places, such as home, are left out unless you turn that off.
+
+The report explains its own limits: positions are approximate, a gap may just mean the app wasn't scanning, and a tracker nearby isn't proof that someone is following you. Trackers recorded before this feature have places but no times for them.
 
 ### Found a tracker?
 
