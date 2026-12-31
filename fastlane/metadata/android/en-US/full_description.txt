@@ -1,12 +1,11 @@
-Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.4 GHz band is, shows what's interfering with Bluetooth and how to fix it, finds lost devices with a direction pointer, decodes beacons and raw advertising packets, talks to GATT services and serial-over-BLE devices, and warns you about item trackers that seem to be following you.
+Blue Pulse shows the Bluetooth devices around you and what's interfering with them, finds lost devices with a direction pointer, decodes beacons and sensors, talks to GATT and serial devices, and warns you about item trackers that seem to be following you.
 
 <b>Finding devices</b>
 <ul>
 <li>Direction pointer: hold the phone against your chest, turn in a circle, and the arrow points at the strongest signal</li>
 <li>Warmer/colder indicator, rough distance, live signal graph and proximity radar</li>
-<li>Audio finder that beeps higher as you get closer</li>
-<li>Vibration finder that buzzes faster as you get closer</li>
-<li>Favorites with your own names, with the last time and place each was seen</li>
+<li>Beeps that get higher and buzzes that get faster as you get closer</li>
+<li>Named favorites, with the last time and place each was seen</li>
 <li>Alerts when a favorite comes back in range, or when any new device appears</li>
 </ul>
 
@@ -16,6 +15,7 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <li>Spectrum health rating (low, medium, high, severe) with advice</li>
 <li>Filters, sorting, maker names and standard service names</li>
 <li>Packet decoder and beacon decoding: iBeacon, AltBeacon, Eddystone UID, URL and TLM</li>
+<li>Readings from BTHome, Ruuvi, Govee and Xiaomi sensors, without connecting</li>
 <li>CSV export, background monitoring, widgets, and an optional scan log with charts and JSON export</li>
 </ul>
 
@@ -23,8 +23,9 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <ul>
 <li>Ranked list of what's disturbing Bluetooth: Wi-Fi networks, busy devices and crowds</li>
 <li>Map of the 2.4 GHz band, with the quietest Wi-Fi channel for your router</li>
-<li>Step-by-step fixes, with buttons for Wi-Fi settings and your router's page</li>
-<li>Find any source with the direction pointer, Wi-Fi routers included</li>
+<li>Step-by-step fixes, and a before/after test that shows whether one helped</li>
+<li>History of the busiest hours and days</li>
+<li>Find any source, Wi-Fi routers included, with the pointer</li>
 <li>Spots drops from things no scan can see, like microwaves and USB 3 gear</li>
 </ul>
 
@@ -33,17 +34,18 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <li>Detects Apple Find My, Google Find Hub, Samsung SmartTag, Tile and key-finder tags, and AirTag battery level</li>
 <li>"Following you" alert when one stays near you for about ten minutes or turns up in three places</li>
 <li>Find any tracker with the arrow, follow it when it changes its Bluetooth address, and ring it when the tracker allows it</li>
-<li>My trackers: save your own Tile or key finder and walk to it with the arrow, even while the Tile app is connected</li>
+<li>My trackers: save your own Tile or key finder and walk to it with the arrow</li>
 <li>Key finders: ring them, have them beep when you walk away, ring the phone from their button</li>
-<li>Found a tracker? Tap it (NFC) to save its link, time and place and see its serial number</li>
-<li>Tracker history kept on the phone</li>
+<li>Found a tracker? Tap it (NFC) to save its link, time and place</li>
+<li>Tracker history kept on the phone, and a PDF report to keep or show to police</li>
 </ul>
 
 <b>Connecting</b>
 <ul>
-<li>GATT services and characteristics with readable names; read, write, notify</li>
-<li>Decoded values: battery, heart rate, temperature, humidity, pressure, device information and more</li>
+<li>GATT services with readable names; read, write, notify</li>
+<li>Decoded values: battery, heart rate, temperature and more</li>
 <li>Serial terminal and plotter for Nordic UART, HM-10 and Microchip UART devices</li>
+<li>Meshtastic: your node's battery, and every node it knows</li>
 <li>Pairing and automatic reconnecting</li>
 </ul>
 
@@ -56,7 +58,7 @@ Blue Pulse listens to the Bluetooth traffic around you, rates how crowded the 2.
 <li>Left-behind alert, with safe places like home and work</li>
 <li>Classic Bluetooth serial (SPP) terminal with macros, hex view and repeat</li>
 <li>Phone as a Bluetooth keyboard (6 layouts), mouse with jiggle, and media remote</li>
-<li>Adapter details, Quick Settings tiles, sending files</li>
+<li>Backup and restore, Quick Settings tiles, sending files</li>
 </ul>
 
 <b>Broadcasting</b>
