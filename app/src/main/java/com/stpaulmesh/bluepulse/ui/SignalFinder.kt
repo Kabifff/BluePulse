@@ -400,7 +400,7 @@ private fun FinderChip(label: String, on: Boolean, onChange: (Boolean) -> Unit) 
 internal fun FinderDetailCards(finder: SignalFinderState) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
-            Text("Signal", style = MaterialTheme.typography.titleSmall)
+            Text("Signal", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
             Spacer(Modifier.padding(top = 4.dp))
             RssiChart(points = finder.history.toList(), nowMs = finder.nowMs)
         }

@@ -133,7 +133,7 @@ fun GattInspectorScreen(
                 item {
                     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                         Column(Modifier.padding(12.dp)) {
-                            Text("Device summary", style = MaterialTheme.typography.titleSmall)
+                            Text("Device summary", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                             summary.forEach { (k, v) ->
                                 val low = k == "Battery" && (v.removeSuffix("%").toIntOrNull() ?: 100) <= 20
                                 Text("$k: $v${if (low) "  ⚠ low battery" else ""}", color = if (low) LevelHigh else MaterialTheme.colorScheme.onSecondaryContainer)

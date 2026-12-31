@@ -173,7 +173,7 @@ internal fun MeshNodesScreen(
                         }
                     }
                 }
-                items(sorted, key = { it.num }) { NodeCard(it, list.own, list.readMs) }
+                items(sorted, key = { it.num }) { NodeCard(Modifier.animateItem(), it, list.own, list.readMs) }
                 item(key = "about") {
                     Text(
                         "This is the node's own list, which can include nodes that left long ago. A signal above 0 dB is strong; " +
@@ -250,8 +250,8 @@ private fun OwnNodeCard(n: MeshNode) {
 }
 
 @Composable
-private fun NodeCard(n: MeshNode, own: MeshNode?, readMs: Long) {
-    Card(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+private fun NodeCard(modifier: Modifier, n: MeshNode, own: MeshNode?, readMs: Long) {
+    Card(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             NodeBadge(n)
             Column(Modifier.weight(1f)) {

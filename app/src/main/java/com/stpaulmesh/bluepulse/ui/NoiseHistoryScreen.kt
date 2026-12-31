@@ -224,7 +224,7 @@ private fun HoursCard(s: NoiseSummary, label: (Int) -> String) {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Through the day", style = MaterialTheme.typography.titleMedium)
+            Text("Through the day", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             Text(
                 if (shown == null) "${label(picked!!)}: not measured yet"
                 else "${label(shown.hour)}: about ${deviceCount(shown.devices)}, measured on ${shown.days} day${if (shown.days == 1) "" else "s"}",
@@ -301,7 +301,7 @@ private fun WeekCard(s: NoiseSummary, label: (Int) -> String) {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Across the week", style = MaterialTheme.typography.titleMedium)
+            Text("Across the week", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             Text(
                 picked?.let { (d, h) ->
                     "${d.getDisplayName(DateTextStyle.FULL, locale)}, ${label(h)}: " + (s.week.getValue(d)[h]?.let { "about ${deviceCount(it)}" } ?: "not measured yet")

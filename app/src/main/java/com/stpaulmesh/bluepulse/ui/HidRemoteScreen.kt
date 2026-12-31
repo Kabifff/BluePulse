@@ -53,6 +53,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.stpaulmesh.bluepulse.data.PairedDeviceInfo
@@ -131,7 +133,7 @@ fun HidRemoteScreen(
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.switchRow(jiggling, { controller.setJiggle(it) }), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Mouse jiggle", style = MaterialTheme.typography.titleSmall)
                                 Text(
@@ -139,7 +141,7 @@ fun HidRemoteScreen(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
-                            Switch(checked = jiggling, onCheckedChange = { controller.setJiggle(it) })
+                            Switch(checked = jiggling, onCheckedChange = null)
                         }
                     }
                 }
@@ -246,7 +248,7 @@ private fun Touchpad(controller: HidDeviceController, modifier: Modifier) {
                 value = sensitivity,
                 onValueChange = { sensitivity = it },
                 valueRange = 0.5f..4f,
-                modifier = Modifier.padding(start = 8.dp)
+                modifier = Modifier.padding(start = 8.dp).semantics { contentDescription = "Pointer speed" }
             )
         }
     }

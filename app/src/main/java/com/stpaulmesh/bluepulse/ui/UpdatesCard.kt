@@ -48,8 +48,8 @@ fun UpdatesCard(
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Updates", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Updates", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
+            Row(Modifier.switchRow(enabled, onEnabled), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Updates from GitHub")
                     Text(
@@ -58,7 +58,7 @@ fun UpdatesCard(
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                Switch(checked = enabled, onCheckedChange = onEnabled)
+                Switch(checked = enabled, onCheckedChange = null)
             }
             if (!enabled) {
                 Text("Installed: ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)

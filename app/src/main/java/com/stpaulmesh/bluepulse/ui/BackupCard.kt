@@ -44,7 +44,7 @@ fun BackupCard(
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Backup", style = MaterialTheme.typography.titleMedium)
+            Text("Backup", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             Text(
                 "Save your settings, favorites and trackers to a file, to move them to another phone.",
                 style = MaterialTheme.typography.bodyMedium

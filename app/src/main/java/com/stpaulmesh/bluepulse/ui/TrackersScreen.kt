@@ -127,7 +127,7 @@ fun TrackersScreen(
             if (!isScanning) {
                 item { Button(onClick = onStartScanning, modifier = Modifier.fillMaxWidth()) { Text("Scan for trackers now") } }
             }
-            item { Text("My trackers (${mine.size})", style = MaterialTheme.typography.titleMedium) }
+            item { Text("My trackers (${mine.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading()) }
             if (mine.isEmpty()) {
                 item {
                     Text(
@@ -145,7 +145,7 @@ fun TrackersScreen(
                 val linked = keyFinderLinked || connectedToPhone(address)
                 val battery = live?.battery ?: TrackerBattery.fromName(fav.battery)
                 val apps = makerApps(type)
-                Card(Modifier.fillMaxWidth()) {
+                Card(Modifier.animateItem().fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(fav.nickname ?: type.label, style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -186,7 +186,7 @@ fun TrackersScreen(
                             TextButton(onClick = { unclaiming = address }) { Text("Not mine") }
                         }
                         if (type == TrackerType.KEY_FINDER) {
-                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp).switchRow(fav.watch, { onWatchChange(address, it) }), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("Beep when I walk away", style = MaterialTheme.typography.bodyMedium)
                                     Text(
@@ -200,7 +200,7 @@ fun TrackersScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Switch(checked = fav.watch, onCheckedChange = { onWatchChange(address, it) })
+                                Switch(checked = fav.watch, onCheckedChange = null)
                             }
                         }
                     }
@@ -209,7 +209,7 @@ fun TrackersScreen(
 
             item {
                 Spacer(Modifier.padding(top = 8.dp))
-                Text("Nearby right now (${others.size})", style = MaterialTheme.typography.titleMedium)
+                Text("Nearby right now (${others.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             }
             if (others.isEmpty()) {
                 item {
@@ -222,7 +222,7 @@ fun TrackersScreen(
             }
             items(others, key = { "live-${it.address}" }) { d ->
                 Card(
-                    Modifier.fillMaxWidth().clickable { onOpenDevice(d.address) },
+                    Modifier.animateItem().fillMaxWidth().clickable { onOpenDevice(d.address) },
                     colors = if (d.possibleFollower) CardDefaults.cardColors(containerColor = TrackerAccent.copy(alpha = 0.18f)) else CardDefaults.cardColors()
                 ) {
                     Column(Modifier.padding(12.dp)) {
@@ -263,13 +263,13 @@ fun TrackersScreen(
             }
             item {
                 Spacer(Modifier.padding(top = 8.dp))
-                Text("History (${history.size})", style = MaterialTheme.typography.titleMedium)
+                Text("History (${history.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             }
             if (history.isEmpty()) {
                 item { Text("No trackers recorded yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             items(history, key = { "hist-${it.address}" }) { e ->
-                Card(Modifier.fillMaxWidth()) {
+                Card(Modifier.animateItem().fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(e.type.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))

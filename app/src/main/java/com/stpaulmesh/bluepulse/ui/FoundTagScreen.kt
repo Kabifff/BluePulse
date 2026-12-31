@@ -119,7 +119,7 @@ fun FoundTagScreen(
                 }
             }
 
-            item { Text("Saved (${tags.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
+            item { Text("Saved (${tags.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading().padding(top = 8.dp)) }
             if (tags.isEmpty()) {
                 item {
                     Text(

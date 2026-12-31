@@ -66,7 +66,7 @@ internal fun WifiFinderScreen(
         ap?.let {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Network", style = MaterialTheme.typography.titleSmall)
+                    Text("Network", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                     Text("Channel ${it.channel} (${WifiBand.bandLabel(it.frequencyMhz)}) · ${it.widthMhz} MHz wide", style = MaterialTheme.typography.bodySmall)
                     Text("BSSID: ${it.bssid}", style = MaterialTheme.typography.bodySmall)
                     it.channelUtilization?.let { u -> Text("Channel busy: $u%", style = MaterialTheme.typography.bodySmall) }

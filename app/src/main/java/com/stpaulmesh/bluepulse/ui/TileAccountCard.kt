@@ -54,7 +54,7 @@ fun TileAccountCard(
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Ring your Tiles", style = MaterialTheme.typography.titleMedium)
+            Text("Ring your Tiles", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
             if (state.signedIn) {
                 Text(
                     "Keys saved on this phone for: " + state.tiles.joinToString(", ") { it.name } +

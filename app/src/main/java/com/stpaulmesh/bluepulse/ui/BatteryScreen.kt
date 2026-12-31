@@ -9,6 +9,12 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +67,7 @@ import kotlin.math.roundToInt
 private val WINDOWS = listOf("1 day" to 1, "7 days" to 7, "30 days" to 30)
 
 /** Battery levels of your Bluetooth devices over time, with drain rate, charges and a low-battery alert. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BatteryScreen(
     summaries: List<BatterySummary>,
@@ -114,7 +120,8 @@ fun BatteryScreen(
                                 onValueChange = { slider = it },
                                 onValueChangeFinished = { onAlertPercentChange(slider.roundToInt()) },
                                 valueRange = 5f..50f,
-                                steps = 8
+                                steps = 8,
+                                modifier = Modifier.semantics { contentDescription = "Alert below"; stateDescription = "${slider.roundToInt()}%" }
                             )
                         }
                     }
@@ -133,14 +140,15 @@ fun BatteryScreen(
             }
             items(summaries, key = { it.key }) { s ->
                 val open = selected == s.key
-                Card(Modifier.fillMaxWidth().clickable { selected = if (open) null else s.key }) {
+                Card(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide the graph" else "Show the graph") { selected = if (open) null else s.key }) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(s.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             Text(
                                 "${s.latest.percent}%" + if (s.latest.charging) " ⚡" else "",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = levelColor(s.latest.percent)
+                                color = levelColor(s.latest.percent),
+                                modifier = if (s.latest.charging) Modifier.semantics { contentDescription = "${s.latest.percent}%, charging" } else Modifier
                             )
                         }
                         Text("Updated ${fmt.format(Date(s.latest.timeMs))}", style = MaterialTheme.typography.bodySmall)
@@ -156,7 +164,7 @@ fun BatteryScreen(
                             )
                         }
                         if (open) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
                                 WINDOWS.forEach { (label, d) ->
                                     FilterChip(selected = days == d, onClick = { days = d }, label = { Text(label) })
                                 }
@@ -205,21 +213,17 @@ private fun formatHours(h: Double): String = when {
 @Composable
 private fun BatteryChart(points: List<BatteryReading>, fromMs: Long, toMs: Long) {
     val line = MaterialTheme.colorScheme.primary
-    val grid = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-    Canvas(Modifier.fillMaxWidth().height(140.dp).padding(vertical = 6.dp)) {
-        listOf(0f, 0.5f, 1f).forEach { f ->
-            drawLine(grid, Offset(0f, size.height * f), Offset(size.width, size.height * f), strokeWidth = 1.dp.toPx())
-        }
+    val ink = rememberChartInk()
+    val columns = timeColumns(LocalContext.current, fromMs, toMs, endLabel = "now")
+    val spoken = if (points.isEmpty()) "Battery graph: no readings in this time"
+    else "Battery graph since ${columns.first().second}: from ${points.first().percent}% to ${points.last().percent}%, lowest ${points.minOf { it.percent }}%"
+    Canvas(Modifier.fillMaxWidth().height(160.dp).padding(vertical = 6.dp).semantics { contentDescription = spoken }) {
+        val plot = with(ink) { axes(listOf(0f to "100%", 0.5f to "50%", 1f to "0%"), columns) }
         if (points.isEmpty()) return@Canvas
         val span = (toMs - fromMs).coerceAtLeast(1)
-        fun x(t: Long) = size.width * (t - fromMs).toFloat() / span
-        fun y(p: Int) = size.height * (1f - p / 100f)
-        val path = Path()
-        points.forEachIndexed { i, r -> if (i == 0) path.moveTo(x(r.timeMs), y(r.percent)) else path.lineTo(x(r.timeMs), y(r.percent)) }
+        val at = points.map { Offset(plot.left + plot.width * (it.timeMs - fromMs).toFloat() / span, plot.bottom - plot.height * it.percent / 100f) }
         // Hold the last level up to now.
-        path.lineTo(size.width, y(points.last().percent))
-        drawPath(path, line, style = Stroke(width = 2.dp.toPx()))
-        points.forEach { r -> drawCircle(line, 2.5.dp.toPx(), Offset(x(r.timeMs), y(r.percent))) }
+        filledLine(listOf(at + Offset(plot.right, at.last().y)), line, plot)
+        at.forEach { drawCircle(line, 2.5.dp.toPx(), it) }
     }
-    Text("Gridlines at 0, 50 and 100%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

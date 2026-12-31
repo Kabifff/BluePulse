@@ -213,7 +213,7 @@ internal fun FinderScreen(
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Last seen location", style = MaterialTheme.typography.titleSmall)
+                        Text("Last seen location", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                         Text(
                             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(favorite.lastSeenMs)),
                             style = MaterialTheme.typography.bodySmall

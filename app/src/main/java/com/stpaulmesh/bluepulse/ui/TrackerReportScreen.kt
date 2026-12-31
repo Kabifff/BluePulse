@@ -148,7 +148,7 @@ internal fun TrackerReportScreen(
                 )
             }
             item {
-                Text("Trackers in the report", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                Text("Trackers in the report", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading().padding(top = 8.dp))
                 Text(
                     "Many trackers change their address, so the same one can be listed more than once.",
                     style = MaterialTheme.typography.bodySmall,
@@ -167,7 +167,7 @@ internal fun TrackerReportScreen(
             }
             if (foundTags.isNotEmpty()) {
                 item {
-                    Text("Trackers you tapped (NFC)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                    Text("Trackers you tapped (NFC)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading().padding(top = 8.dp))
                     Text(
                         "Add the one you found: its link and serial number help the police find the owner.",
                         style = MaterialTheme.typography.bodySmall,

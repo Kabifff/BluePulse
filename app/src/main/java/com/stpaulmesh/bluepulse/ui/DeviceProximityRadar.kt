@@ -44,7 +44,7 @@ fun DeviceProximityRadar(rssi: Int) {
         verticalArrangement = Arrangement.Center,
         modifier = Modifier.fillMaxWidth().padding(16.dp)
     ) {
-        Text("Proximity Radar", style = MaterialTheme.typography.titleMedium)
+        Text("Proximity Radar", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
         Spacer(modifier = Modifier.height(12.dp))
 
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(200.dp)) {

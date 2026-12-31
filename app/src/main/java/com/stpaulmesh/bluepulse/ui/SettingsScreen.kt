@@ -88,7 +88,7 @@ fun SettingsScreen(
         ) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Display Theme", style = MaterialTheme.typography.titleMedium)
+                    Text("Display Theme", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
                     ThemeMode.entries.forEach { mode ->
                         Row(
                             Modifier
@@ -114,7 +114,7 @@ fun SettingsScreen(
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Alerts", style = MaterialTheme.typography.titleMedium)
+                    Text("Alerts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
                     SettingSwitch(
                         title = "Favorite devices",
                         subtitle = "Notify when a favorite comes back in range",
@@ -146,7 +146,7 @@ fun SettingsScreen(
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("Connections", style = MaterialTheme.typography.titleMedium)
+                    Text("Connections", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
                     SettingSwitch(
                         title = "Auto-Reconnect",
                         subtitle = "Re-open the GATT link automatically if it drops",
@@ -165,7 +165,7 @@ fun SettingsScreen(
 
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("About", style = MaterialTheme.typography.titleMedium)
+                    Text("About", style = MaterialTheme.typography.titleMedium, modifier = Modifier.asHeading())
                     Text("Blue Pulse ${BuildConfig.VERSION_NAME}")
                     Text("2.4 GHz Spectrum & BLE Diagnostic Tool", style = MaterialTheme.typography.bodySmall)
                     Text("Copyright © 2026 Christopher Ferguson", style = MaterialTheme.typography.bodySmall)
@@ -238,13 +238,13 @@ private fun SafePlacesDialog(
 @Composable
 private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
+        Modifier.fillMaxWidth().padding(top = 8.dp).switchRow(checked, onChange),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(title)
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

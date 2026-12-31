@@ -9,6 +9,10 @@
  */
 package com.stpaulmesh.bluepulse.ui
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -128,7 +132,7 @@ fun ScanLogScreen(
             }
             items(devices, key = { it.address }) { d ->
                 val open = selected == d.address
-                Card(Modifier.fillMaxWidth().clickable { selected = if (open) null else d.address }) {
+                Card(Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide the graph" else "Show the graph") { selected = if (open) null else d.address }) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(d.name ?: "Unnamed device", style = MaterialTheme.typography.titleSmall)
                         Text(d.address, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -168,18 +172,21 @@ private fun LogChart(entries: List<ScanLogEntry>) {
     if (entries.isEmpty()) return
     val line = MaterialTheme.colorScheme.primary
     val band = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-    val grid = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    val ink = rememberChartInk()
+    val context = LocalContext.current
     val from = entries.first().minuteMs
     val to = maxOf(entries.last().minuteMs, from + 60_000)
     val lo = minOf(-100, entries.minOf { it.minRssi })
     val hi = maxOf(-30, entries.maxOf { it.maxRssi })
-    Canvas(Modifier.fillMaxWidth().height(150.dp).padding(vertical = 6.dp)) {
-        fun x(t: Long) = size.width * (t - from).toFloat() / (to - from)
-        fun y(r: Int) = size.height * (hi - r).toFloat() / (hi - lo)
-        listOf(-90, -70, -50).filter { it in lo..hi }.forEach { r ->
-            drawLine(grid, Offset(0f, y(r)), Offset(size.width, y(r)), strokeWidth = 1.dp.toPx())
-        }
-        val bar = maxOf(1.dp.toPx(), size.width / ((to - from) / 60_000f + 1))
+    val columns = timeColumns(context, from, to)
+    val spoken = "Signal log from ${columns.first().second} to ${columns.last().second}: average ${entries.map { it.avgRssi }.average().roundToInt()} dBm, " +
+        "between ${entries.minOf { it.minRssi }} and ${entries.maxOf { it.maxRssi }}"
+    Canvas(Modifier.fillMaxWidth().height(170.dp).padding(vertical = 6.dp).semantics { contentDescription = spoken }) {
+        fun share(r: Int) = (hi - r).toFloat() / (hi - lo)
+        val plot = with(ink) { axes(listOf(-50, -70, -90).map { share(it) to "−${-it}" }, columns) }
+        fun x(t: Long) = plot.left + plot.width * (t - from).toFloat() / (to - from)
+        fun y(r: Int) = plot.top + plot.height * share(r)
+        val bar = maxOf(1.dp.toPx(), plot.width / ((to - from) / 60_000f + 1))
         entries.forEach { e -> drawLine(band, Offset(x(e.minuteMs), y(e.minRssi)), Offset(x(e.minuteMs), y(e.maxRssi)), strokeWidth = bar) }
         val path = Path()
         var last: Long? = null
@@ -192,7 +199,7 @@ private fun LogChart(entries: List<ScanLogEntry>) {
         drawPath(path, line, style = Stroke(width = 1.5.dp.toPx()))
     }
     Text(
-        "Signal (dBm) over time. Gridlines at −90, −70 and −50; shaded bars show each minute's range.",
+        "Signal in dBm. The line is each minute's average; the shading is its range.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

@@ -123,7 +123,7 @@ internal fun FixTestScreen(
 private fun StartCard(ready: Boolean, onMeasure: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Does a fix really help?", style = MaterialTheme.typography.titleLarge)
+            Text("Does a fix really help?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.asHeading())
             Steps(
                 "Put the phone down where you have Bluetooth trouble.",
                 "Tap Measure before and leave the phone alone for about a minute.",
@@ -161,7 +161,7 @@ private fun RunCard(run: FixRun, isScanning: Boolean, onCancel: () -> Unit) {
 private fun ChangeCard(before: FixReading, report: SourcesReport?, ready: Boolean, onMeasure: () -> Unit, onStartOver: () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Now change one thing", style = MaterialTheme.typography.titleLarge)
+            Text("Now change one thing", style = MaterialTheme.typography.titleLarge, modifier = Modifier.asHeading())
             Text(
                 "Before: ${before.packetsPerSecond.roundToInt()} packets a second from ${before.devices.size} devices, ${timeOf(before)}.",
                 style = MaterialTheme.typography.bodyMedium
@@ -177,7 +177,7 @@ private fun ChangeCard(before: FixReading, report: SourcesReport?, ready: Boolea
     report?.sources?.firstOrNull()?.let { top ->
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("What to try", style = MaterialTheme.typography.titleSmall)
+                Text("What to try", style = MaterialTheme.typography.titleSmall, modifier = Modifier.asHeading())
                 Text("Biggest source here: ${top.title}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 top.fixes.take(3).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
             }
