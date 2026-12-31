@@ -51,12 +51,14 @@ private val ComputerIcon = lineIcon("Computer", "M3 4 H21 V16 H3 Z M12 16 V20 M8
 private val PhoneIcon = lineIcon("Phone", "M8 2.5 H16 A1 1 0 0 1 17 3.5 V20.5 A1 1 0 0 1 16 21.5 H8 A1 1 0 0 1 7 20.5 V3.5 A1 1 0 0 1 8 2.5 Z M11 18.5 H13")
 private val BeaconIcon = lineIcon("Beacon", "M11 12 A1 1 0 1 0 13 12 A1 1 0 1 0 11 12 M8 8 A5.6 5.6 0 0 0 8 16 M16 8 A5.6 5.6 0 0 1 16 16 M5 5 A9.9 9.9 0 0 0 5 19 M19 5 A9.9 9.9 0 0 1 19 19")
 private val SensorIcon = lineIcon("Sensor", "M9 13.5 V5 A3 3 0 0 1 15 5 V13.5 A5 5 0 1 1 9 13.5 Z M12 9 V17 M11.5 17.5 H12.5")
+private val MeshIcon = lineIcon("Mesh", "M10 5 A2 2 0 1 0 14 5 A2 2 0 1 0 10 5 M3 18 A2 2 0 1 0 7 18 A2 2 0 1 0 3 18 M17 18 A2 2 0 1 0 21 18 A2 2 0 1 0 17 18 M11 7 L6 16 M13 7 L18 16 M7 18 H17")
 private val TagIcon = lineIcon("Tracker", "M12 21.5 C12 21.5 5 15 5 9.5 A7 7 0 0 1 19 9.5 C19 15 12 21.5 12 21.5 Z M9.8 9.5 A2.2 2.2 0 1 0 14.2 9.5 A2.2 2.2 0 1 0 9.8 9.5")
 
 private fun DeviceCategory.icon(): ImageVector = when (this) {
     DeviceCategory.TRACKER -> TagIcon
     DeviceCategory.SENSOR -> SensorIcon
     DeviceCategory.BEACON -> BeaconIcon
+    DeviceCategory.MESH -> MeshIcon
     DeviceCategory.AUDIO -> AudioIcon
     DeviceCategory.WATCH -> WatchIcon
     DeviceCategory.COMPUTER -> ComputerIcon

@@ -108,6 +108,7 @@ fun BluePulseDashboardScreen(
     var onlyTrackers by rememberSaveable { mutableStateOf(false) }
     var onlyBeacons by rememberSaveable { mutableStateOf(false) }
     var onlySensors by rememberSaveable { mutableStateOf(false) }
+    var onlyMesh by rememberSaveable { mutableStateOf(false) }
     var onlyConnectable by rememberSaveable { mutableStateOf(false) }
     var onlyNamed by rememberSaveable { mutableStateOf(false) }
     var hideTrusted by rememberSaveable { mutableStateOf(false) }
@@ -125,6 +126,7 @@ fun BluePulseDashboardScreen(
             (!onlyTrackers || it.trackerType.isTracker) &&
             (!onlyBeacons || it.beacon != null) &&
             (!onlySensors || it.sensor != null) &&
+            (!onlyMesh || it.isMeshtastic) &&
             (!onlyConnectable || it.isConnectable) &&
             (!onlyNamed || it.name != null || it.nickname != null) &&
             (!hideTrusted || !it.isTrusted)
@@ -136,7 +138,7 @@ fun BluePulseDashboardScreen(
             SortOrder.FIRST_SEEN -> list.sortedBy { it.firstSeenMs }
         }
     }.sortedByDescending { it.isFavorite } // favorites always first
-    val activeFilters = listOf(onlyFavorites, onlyTrackers, onlyBeacons, onlySensors, onlyConnectable, onlyNamed, hideTrusted).count { it } +
+    val activeFilters = listOf(onlyFavorites, onlyTrackers, onlyBeacons, onlySensors, onlyMesh, onlyConnectable, onlyNamed, hideTrusted).count { it } +
         (if (minRssi > -100f) 1 else 0)
     val now = System.currentTimeMillis()
 
@@ -239,6 +241,7 @@ fun BluePulseDashboardScreen(
                             FilterChip(onlyTrackers, { onlyTrackers = !onlyTrackers }, label = { Text("Trackers") })
                             FilterChip(onlyBeacons, { onlyBeacons = !onlyBeacons }, label = { Text("Beacons") })
                             FilterChip(onlySensors, { onlySensors = !onlySensors }, label = { Text("Sensors") })
+                            FilterChip(onlyMesh, { onlyMesh = !onlyMesh }, label = { Text("Meshtastic") })
                             FilterChip(onlyConnectable, { onlyConnectable = !onlyConnectable }, label = { Text("Connectable") })
                             FilterChip(onlyNamed, { onlyNamed = !onlyNamed }, label = { Text("Has a name") })
                             FilterChip(hideTrusted, { hideTrusted = !hideTrusted }, label = { Text("Hide trusted") })
@@ -390,8 +393,8 @@ private fun FollowerCard(alerts: List<TrackerAlert>, onOpenDevice: (String) -> U
 private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
     val unnamed = device.nickname.isNullOrBlank() && device.name.isNullOrBlank()
     val isTracker = device.trackerType.isTracker
-    val category = remember(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null) {
-        DeviceCategory.of(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null)
+    val category = remember(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null, device.isMeshtastic) {
+        DeviceCategory.of(device.trackerType, device.beacon != null, device.classicType, device.name, device.sensor != null, device.isMeshtastic)
     }
     Card(
         modifier = Modifier
@@ -448,6 +451,7 @@ private fun DeviceRow(device: DeviceRecord, now: Long, onClick: () -> Unit) {
                         if (device.possibleFollower) Badge("Following you?", TrackerAccent)
                         if (isTracker && !unnamed) Badge(device.trackerType.label, TrackerAccent)
                         if (beacon != null) Badge(beacon.kind, MaterialTheme.colorScheme.tertiary)
+                        if (device.isMeshtastic) Badge("Meshtastic", MaterialTheme.colorScheme.primary)
                         if (locked) Badge("Encrypted sensor", MaterialTheme.colorScheme.secondary)
                         if (classic) Badge("Classic", MaterialTheme.colorScheme.secondary)
                         if (device.isTrusted) Badge("Trusted", LevelLow)

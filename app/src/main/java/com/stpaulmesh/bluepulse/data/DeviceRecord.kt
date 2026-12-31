@@ -43,7 +43,9 @@ data class DeviceRecord(
     /** Rough battery level, for trackers that broadcast it (Apple Find My items). */
     val battery: TrackerBattery? = null,
     /** Temperature, humidity and the like, for sensors that broadcast them. */
-    val sensor: SensorReading? = null
+    val sensor: SensorReading? = null,
+    /** A Meshtastic radio, whose node list can be read. */
+    val isMeshtastic: Boolean = false
 ) {
     val displayName: String
         get() = nickname?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() } ?: sensor?.title ?: "Unknown Node"

@@ -41,6 +41,7 @@ import com.stpaulmesh.bluepulse.domain.BatterySummary
 import com.stpaulmesh.bluepulse.domain.EarbudsReading
 import com.stpaulmesh.bluepulse.data.Favorite
 import com.stpaulmesh.bluepulse.data.GattInspectorRepository
+import com.stpaulmesh.bluepulse.data.MeshtasticClient
 import com.stpaulmesh.bluepulse.data.KeyFinders
 import com.stpaulmesh.bluepulse.data.LinkRssiMonitor
 import com.stpaulmesh.bluepulse.data.LinkState
@@ -64,6 +65,7 @@ import com.stpaulmesh.bluepulse.domain.FixProbe
 import com.stpaulmesh.bluepulse.domain.FoundTag
 import com.stpaulmesh.bluepulse.domain.wifiFacts
 import com.stpaulmesh.bluepulse.domain.InterferenceSourceAnalyzer
+import com.stpaulmesh.bluepulse.domain.MeshException
 import com.stpaulmesh.bluepulse.domain.NoiseHour
 import com.stpaulmesh.bluepulse.domain.InterferenceReport
 import com.stpaulmesh.bluepulse.domain.MakerApp
@@ -101,6 +103,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -653,6 +657,38 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try { work() } finally { _backupBusy.value = false }
         }
+    }
+
+    // Meshtastic node list
+    private val meshClient = MeshtasticClient(app)
+    private val _mesh = MutableStateFlow<MeshState?>(null)
+    val mesh: StateFlow<MeshState?> = _mesh
+    private var meshJob: Job? = null
+
+    /** Connects, reads the node's list and disconnects. The list it read before stays up meanwhile. */
+    fun readMeshNodes(address: String) {
+        val before = _mesh.value?.takeIf { it.address == address }
+        if (before?.reading == true) return
+        val last = meshJob
+        last?.cancel()
+        _mesh.value = MeshState(address, reading = true, list = before?.list)
+        meshJob = viewModelScope.launch {
+            last?.join() // let the last connection close first
+            val result = runCatching {
+                meshClient.readNodes(address) { n -> _mesh.update { it?.copy(count = n) } }
+            }
+            ensureActive() // left the screen
+            result.onSuccess { _mesh.value = MeshState(address, list = it) }
+                .onFailure { e ->
+                    val why = (e as? MeshException)?.message ?: "Couldn't read the node. Try again."
+                    _mesh.update { it?.copy(reading = false, error = why) }
+                }
+        }
+    }
+
+    fun stopMeshRead() {
+        meshJob?.cancel()
+        _mesh.update { it?.copy(reading = false, count = 0, error = null) }
     }
 
     // GATT
