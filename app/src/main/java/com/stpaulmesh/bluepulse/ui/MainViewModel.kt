@@ -83,6 +83,9 @@ import com.stpaulmesh.bluepulse.tile.TileAccessProvider
 import com.stpaulmesh.bluepulse.tile.TileAccountState
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
 import com.stpaulmesh.bluepulse.update.AppUpdater
+import com.stpaulmesh.bluepulse.update.UpdateInterval
+import com.stpaulmesh.bluepulse.update.UpdateMode
+import com.stpaulmesh.bluepulse.update.UpdateSchedule
 import com.stpaulmesh.bluepulse.update.UpdateState
 import com.stpaulmesh.bluepulse.update.UpdaterProvider
 import kotlinx.coroutines.Dispatchers
@@ -146,6 +149,9 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     val updater: AppUpdater? = UpdaterProvider.create(app)
     val updateState: StateFlow<UpdateState> = updater?.state ?: MutableStateFlow(UpdateState.Idle)
     val updatesEnabled: StateFlow<Boolean> = settings.updatesEnabled
+    val updateMode: StateFlow<UpdateMode> = settings.updateMode
+    val updateCheckOnStartup: StateFlow<Boolean> = settings.updateCheckOnStartup
+    val updateInterval: StateFlow<UpdateInterval> = settings.updateInterval
 
     val themeMode: StateFlow<ThemeMode> = settings.themeMode
     val finderHelpSeen: StateFlow<Boolean> = settings.finderHelpSeen
@@ -572,21 +578,74 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun startLink(address: String) = linkMonitor.start(address)
     fun stopLink() = linkMonitor.stop()
 
-    // Updates (GitHub build, opt-in)
+    // Updates (GitHub build: manual check on demand, opt-in auto-check / auto-install with schedule)
     fun setUpdatesEnabled(enabled: Boolean) {
         settings.setUpdatesEnabled(enabled)
-        if (enabled) checkForUpdates() else updater?.reset()
+        if (enabled) maybeRunScheduledUpdateCheck(isStartup = true) else updater?.reset()
     }
 
-    fun checkForUpdates(announce: Boolean = false) {
+    fun setUpdateMode(mode: UpdateMode) {
+        settings.setUpdateMode(mode)
+        when (mode) {
+            UpdateMode.MANUAL -> {
+                if (updater?.state?.value is UpdateState.UpToDate) updater.reset()
+            }
+            UpdateMode.AUTO_CHECK -> {
+                if (updater?.state?.value is UpdateState.Idle && settings.updateCheckOnStartup.value) {
+                    maybeRunScheduledUpdateCheck(isStartup = true)
+                }
+            }
+            UpdateMode.AUTO_INSTALL -> {
+                val u = updater ?: return
+                val cur = u.state.value
+                if (cur is UpdateState.Available) {
+                    viewModelScope.launch {
+                        u.download()
+                        if (u.state.value is UpdateState.ReadyToInstall) u.install()
+                    }
+                } else if (cur is UpdateState.ReadyToInstall) {
+                    installUpdate()
+                } else if (settings.updateCheckOnStartup.value) {
+                    maybeRunScheduledUpdateCheck(isStartup = true)
+                }
+            }
+        }
+    }
+
+    fun setUpdateCheckOnStartup(enabled: Boolean) = settings.setUpdateCheckOnStartup(enabled)
+
+    fun setUpdateInterval(interval: UpdateInterval) = settings.setUpdateInterval(interval)
+
+    private fun maybeRunScheduledUpdateCheck(isStartup: Boolean) {
+        if (updater == null) return
+        val due = UpdateSchedule.shouldRunScheduledCheck(
+            mode = settings.updateMode.value,
+            checkOnStartup = settings.updateCheckOnStartup.value,
+            interval = settings.updateInterval.value,
+            lastCheckMs = settings.lastUpdateCheckMs,
+            nowMs = System.currentTimeMillis(),
+            isStartup = isStartup
+        )
+        if (due) checkForUpdates(announce = true, interactive = false)
+    }
+
+    fun checkForUpdates(announce: Boolean = false, interactive: Boolean = true) {
         val u = updater ?: return
-        if (!settings.updatesEnabled.value) return
+        if (!interactive && settings.updateMode.value == UpdateMode.MANUAL) return
         viewModelScope.launch {
             u.check()
             settings.lastUpdateCheckMs = System.currentTimeMillis()
             val s = u.state.value
-            if (announce && s is UpdateState.Available) {
-                _toolMessage.value = "Blue Pulse ${s.release.version} is available. Open Settings › Updates to install it."
+            if (s is UpdateState.Available) {
+                if (!interactive && settings.updateMode.value == UpdateMode.AUTO_INSTALL) {
+                    _toolMessage.value = "Blue Pulse ${s.release.version} found — downloading update automatically…"
+                    u.download()
+                    if (u.state.value is UpdateState.ReadyToInstall) {
+                        u.install()
+                    }
+                } else if (announce) {
+                    _toolMessage.value = "Blue Pulse ${s.release.version} is available. Open Settings › Updates to install it."
+                }
             }
         }
     }
@@ -732,11 +791,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 list.filter { it.connected }.forEach { batteryStore.recordDevice(it.address, it.name, it.batteryPercent) }
             }
         }
-        // At most one automatic check a day, and only if the user opted in.
-        if (updater != null && settings.updatesEnabled.value &&
-            System.currentTimeMillis() - settings.lastUpdateCheckMs > 24 * 60 * 60_000L
-        ) {
-            checkForUpdates(announce = true)
+        // Opt-in automatic update check on startup and on the user's chosen periodic schedule (6h / 12h / 24h / weekly).
+        if (updater != null) {
+            maybeRunScheduledUpdateCheck(isStartup = true)
+            viewModelScope.launch {
+                while (true) {
+                    delay(15 * 60_000L)
+                    maybeRunScheduledUpdateCheck(isStartup = false)
+                }
+            }
         }
     }
 

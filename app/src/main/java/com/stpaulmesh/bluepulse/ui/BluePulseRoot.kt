@@ -696,13 +696,19 @@ fun BluePulseRoot(
                     },
                     updates = if (viewModel.updater != null) {
                         {
-                            val enabled by viewModel.updatesEnabled.collectAsStateWithLifecycle()
+                            val mode by viewModel.updateMode.collectAsStateWithLifecycle()
+                            val checkOnStartup by viewModel.updateCheckOnStartup.collectAsStateWithLifecycle()
+                            val interval by viewModel.updateInterval.collectAsStateWithLifecycle()
                             val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                             UpdatesCard(
-                                enabled = enabled,
+                                mode = mode,
+                                checkOnStartup = checkOnStartup,
+                                interval = interval,
                                 state = updateState,
-                                onEnabled = viewModel::setUpdatesEnabled,
-                                onCheck = { viewModel.checkForUpdates() },
+                                onSelectMode = viewModel::setUpdateMode,
+                                onCheckOnStartup = viewModel::setUpdateCheckOnStartup,
+                                onSelectInterval = viewModel::setUpdateInterval,
+                                onCheck = { viewModel.checkForUpdates(interactive = true) },
                                 onDownload = viewModel::downloadUpdate,
                                 onInstall = { viewModel.installUpdate() }
                             )

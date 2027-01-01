@@ -12,6 +12,8 @@ package com.stpaulmesh.bluepulse.data
 import android.content.Context
 import com.stpaulmesh.bluepulse.domain.SafePlace
 import com.stpaulmesh.bluepulse.ui.theme.ThemeMode
+import com.stpaulmesh.bluepulse.update.UpdateInterval
+import com.stpaulmesh.bluepulse.update.UpdateMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -124,13 +126,52 @@ class SettingsStore(context: Context) {
     private val _audioRules = MutableStateFlow(loadAudioRules())
     val audioRules: StateFlow<Map<String, AudioRule>> = _audioRules
 
-    private val _updatesEnabled = MutableStateFlow(prefs.getBoolean(KEY_UPDATES, false))
-    /** Opt-in: off until the user turns it on. While off, Blue Pulse never contacts the update server. */
+    private val _updateMode = MutableStateFlow(
+        prefs.getString(KEY_UPDATE_MODE, null)?.let(UpdateMode::fromPref)
+            ?: if (prefs.getBoolean(KEY_UPDATES, false)) UpdateMode.AUTO_CHECK else UpdateMode.MANUAL
+    )
+    /** Opt-in: MANUAL until the user turns automatic updates on. */
+    val updateMode: StateFlow<UpdateMode> = _updateMode
+
+    private val _updatesEnabled = MutableStateFlow(_updateMode.value != UpdateMode.MANUAL)
+    /** Backwards-compatible flag reflecting whether automatic update checking is opted in. */
     val updatesEnabled: StateFlow<Boolean> = _updatesEnabled
 
+    private val _updateCheckOnStartup = MutableStateFlow(prefs.getBoolean(KEY_UPDATE_STARTUP, true))
+    val updateCheckOnStartup: StateFlow<Boolean> = _updateCheckOnStartup
+
+    private val _updateInterval = MutableStateFlow(
+        UpdateInterval.fromPref(prefs.getString(KEY_UPDATE_INTERVAL, null))
+    )
+    val updateInterval: StateFlow<UpdateInterval> = _updateInterval
+
+    fun setUpdateMode(mode: UpdateMode) {
+        val autoOn = mode != UpdateMode.MANUAL
+        prefs.edit()
+            .putString(KEY_UPDATE_MODE, mode.prefValue)
+            .putBoolean(KEY_UPDATES, autoOn)
+            .apply()
+        _updateMode.value = mode
+        _updatesEnabled.value = autoOn
+    }
+
     fun setUpdatesEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_UPDATES, enabled).apply()
-        _updatesEnabled.value = enabled
+        val next = if (enabled) {
+            if (_updateMode.value == UpdateMode.AUTO_INSTALL) UpdateMode.AUTO_INSTALL else UpdateMode.AUTO_CHECK
+        } else {
+            UpdateMode.MANUAL
+        }
+        setUpdateMode(next)
+    }
+
+    fun setUpdateCheckOnStartup(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UPDATE_STARTUP, enabled).apply()
+        _updateCheckOnStartup.value = enabled
+    }
+
+    fun setUpdateInterval(interval: UpdateInterval) {
+        prefs.edit().putString(KEY_UPDATE_INTERVAL, interval.prefValue).apply()
+        _updateInterval.value = interval
     }
 
     var lastUpdateCheckMs: Long
@@ -481,6 +522,9 @@ class SettingsStore(context: Context) {
         private const val KEY_ALERT_LEFT = "alert_left_behind"
         private const val KEY_SAFE_PLACES = "safe_places_json"
         private const val KEY_UPDATES = "updates_enabled"
+        private const val KEY_UPDATE_MODE = "update_mode"
+        private const val KEY_UPDATE_STARTUP = "update_check_on_startup"
+        private const val KEY_UPDATE_INTERVAL = "update_check_interval"
         private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
         private const val KEY_MACROS = "terminal_macros"
         private const val KEY_AUDIO_RULES = "audio_rules"

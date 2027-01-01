@@ -26,6 +26,7 @@ import webbrowser
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import customtkinter as ctk
@@ -38,6 +39,7 @@ import bluepulse_ble as ble
 import bluepulse_files as files
 import bluepulse_interference as bi
 import bluepulse_trackers as bt
+import bluepulse_updater as upd
 
 try:
     import winsound  # Windows only
@@ -294,11 +296,20 @@ class BluePulseDesktopApp(ctk.CTk):
         self.notifying: set = set()
         self.uart: Optional[Tuple[str, str, str, str]] = None
 
+        # Opt-in software updater state
+        self._is_self_test = "--self-test" in sys.argv
+        self.last_update_result: Optional[upd.UpdateCheckResult] = None
+        self._update_busy = False
+        self._update_win: Optional[ctk.CTkToplevel] = None
+
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._poll_queue)
         self.after(1000, self._tick)
         self.after(700, self._beep_tick)
+        if not self._is_self_test:
+            self.after(3500, lambda: self._maybe_run_auto_update_check(is_startup=True))
+            self._schedule_update_heartbeat()
 
     # ---------------------------------------------------------------- config
     def _save_config(self):
@@ -368,6 +379,9 @@ class BluePulseDesktopApp(ctk.CTk):
         self.theme_menu = ctk.CTkOptionMenu(sb, values=["Dark", "OLED Black", "Light"], command=self.change_theme)
         self.theme_menu.set("OLED Black" if self.config_data.get("oled") else self.config_data.get("theme", "Dark"))
         self.theme_menu.grid(row=r, column=0, padx=16, pady=(0, 10), sticky="ew"); r += 1
+
+        self.update_btn = ctk.CTkButton(sb, text="Updates", command=self.open_update_dialog, fg_color="#2B5B84")
+        self.update_btn.grid(row=r, column=0, padx=16, pady=(2, 8), sticky="ew"); r += 1
 
         data_label = os.path.basename(DATA_DIR) + "/" if FLAVOR != "installed" else DATA_DIR
         ctk.CTkLabel(sb, text=f"Data folder:\n{data_label}", font=ctk.CTkFont(size=11), text_color="gray",
@@ -1690,6 +1704,385 @@ class BluePulseDesktopApp(ctk.CTk):
         if self.client is None:
             self.btn_connect_gatt.configure(state="disabled")
         self._update_dashboard()
+
+    # ---------------------------------------------------------------- updates
+    def _update_mode(self) -> str:
+        return upd.normalize_update_mode(self.config_data.get("update_mode"))
+
+    def _update_check_on_startup(self) -> bool:
+        return bool(self.config_data.get("update_check_on_startup", True))
+
+    def _update_interval(self) -> str:
+        return upd.normalize_update_interval(self.config_data.get("update_check_interval"))
+
+    def _schedule_update_heartbeat(self):
+        self.after(15 * 60 * 1000, self._on_update_heartbeat)
+
+    def _on_update_heartbeat(self):
+        self._maybe_run_auto_update_check(is_startup=False)
+        self._schedule_update_heartbeat()
+
+    def _save_update_prefs(self, mode: str, check_on_startup: bool, interval_key: str):
+        norm_mode = upd.normalize_update_mode(mode)
+        norm_int = upd.normalize_update_interval(interval_key)
+        self.config_data["update_mode"] = norm_mode
+        self.config_data["update_check_on_startup"] = bool(check_on_startup)
+        self.config_data["update_check_interval"] = norm_int
+        self._save_config()
+        if (
+            norm_mode != upd.UPDATE_MODE_MANUAL
+            and self.last_update_result is None
+            and bool(check_on_startup)
+            and not self._is_self_test
+        ):
+            self.after(300, lambda: self._maybe_run_auto_update_check(is_startup=True))
+
+    def _maybe_run_auto_update_check(self, is_startup: bool = False):
+        if self._update_busy or self._is_self_test:
+            return
+        if not upd.should_run_scheduled_check(
+            mode=self._update_mode(),
+            check_on_startup=self._update_check_on_startup(),
+            interval_key=self._update_interval(),
+            last_check_ts=float(self.config_data.get("last_update_check_ts") or 0.0),
+            now_ts=time.time(),
+            is_startup=is_startup,
+        ):
+            return
+        self._start_update_check(interactive=False)
+
+    def _refresh_update_button(self):
+        res = self.last_update_result
+        has_upd = bool(res and res.update_available and not res.skipped)
+        if has_upd:
+            self.update_btn.configure(text="★ Update Ready", fg_color="#EF6C00")
+        else:
+            self.update_btn.configure(text="Updates", fg_color="#2B5B84")
+
+    def _start_update_check(self, interactive: bool = True):
+        if self._update_busy:
+            if interactive:
+                self.open_update_dialog()
+            return
+        self._update_busy = True
+        if interactive:
+            self._set_update_dialog_busy(True, "Checking GitHub Releases for Blue Pulse updates…")
+
+        cfg_snap = dict(self.config_data)
+
+        def worker():
+            try:
+                result = upd.check_for_updates(APP_VERSION, FLAVOR, config=cfg_snap)
+                self._post(self._on_update_check_ok, result, interactive)
+            except Exception as exc:
+                self._post(self._on_update_check_err, str(exc), interactive)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_check_ok(self, result: upd.UpdateCheckResult, interactive: bool):
+        self._update_busy = False
+        self.last_update_result = result
+        self.config_data["last_update_check_ts"] = time.time()
+        self._save_config()
+        self._refresh_update_button()
+        self._refresh_update_dialog()
+
+        if result.update_available:
+            if not interactive and result.skipped:
+                return
+            mode = self._update_mode()
+            if not interactive and mode == upd.UPDATE_MODE_AUTO_INSTALL:
+                self._download_and_install_update(silent=True)
+            elif not interactive and mode == upd.UPDATE_MODE_AUTO_CHECK:
+                self._flash(f"{result.summary} Click '★ Update Ready' in the sidebar to install.")
+            elif interactive and (self._update_win is None or not self._update_win.winfo_exists()):
+                self.open_update_dialog()
+        elif interactive:
+            if self._update_win is None or not self._update_win.winfo_exists():
+                messagebox.showinfo(f"{APP_NAME} Updates", result.summary)
+
+    def _on_update_check_err(self, err: str, interactive: bool):
+        self._update_busy = False
+        self._set_update_dialog_busy(False, f"Update check failed: {err}")
+        if interactive and (self._update_win is None or not self._update_win.winfo_exists()):
+            messagebox.showerror(f"{APP_NAME} Updates", f"Could not check for updates:\n{err}")
+
+    def _download_and_install_update(self, silent: bool = False):
+        res = self.last_update_result
+        if self._update_busy or res is None or res.remote_info is None:
+            return
+        self._update_busy = True
+        release = res.remote_info
+        local_info = res.local_info
+        updates_dir = Path(DATA_DIR) / "updates"
+        self._set_update_dialog_busy(True, f"Downloading {release.asset_name}…", frac=0.0)
+
+        def worker():
+            try:
+                def on_prog(frac: float, msg: str):
+                    self._post(self._set_update_dialog_busy, True, msg, frac)
+
+                downloaded = upd.download_update_asset(release, updates_dir, on_progress=on_prog)
+                action = upd.launch_windows_update_install(downloaded, local_info, updates_dir, silent=silent)
+                self._post(self._on_update_install_ready, release, downloaded, action, silent)
+            except Exception as exc:
+                self._post(self._on_update_install_err, str(exc), silent)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_install_ready(self, release: upd.ReleaseUpdateInfo, downloaded: Path, action: str, silent: bool):
+        self._update_busy = False
+        if release.sha256:
+            self.config_data["last_installed_update_sha256"] = release.sha256
+        self.config_data["skipped_update_id"] = ""
+        self._save_config()
+
+        if action == "restart_required":
+            self._flash(f"Installing {release.version_label} — restarting Blue Pulse…")
+            self.after(350, self._on_close)
+        else:
+            self._set_update_dialog_busy(False, f"Downloaded & verified: {downloaded}")
+            if not silent:
+                messagebox.showinfo(
+                    f"{APP_NAME} Update Downloaded",
+                    f"Verified update downloaded to:\n{downloaded}\n\n"
+                    "(Automatic swap/install runs in packaged Windows builds.)",
+                )
+
+    def _on_update_install_err(self, err: str, silent: bool):
+        self._update_busy = False
+        self._set_update_dialog_busy(False, f"Update failed: {err}")
+        if not silent:
+            messagebox.showerror(f"{APP_NAME} Update Error", err)
+
+    def _skip_current_update(self):
+        res = self.last_update_result
+        if not res or not res.remote_info:
+            return
+        remote_id = (res.remote_info.sha256 or res.remote_info.tag_name).lower()
+        self.config_data["skipped_update_id"] = remote_id
+        self._save_config()
+        self.last_update_result = upd.UpdateCheckResult(
+            update_available=True,
+            local_info=res.local_info,
+            remote_info=res.remote_info,
+            summary=f"Skipped {res.remote_info.version_label} — click Check Now anytime to install.",
+            skipped=True,
+        )
+        self._refresh_update_button()
+        self._refresh_update_dialog()
+
+    def open_update_dialog(self):
+        if self._update_win is not None and self._update_win.winfo_exists():
+            self._update_win.lift()
+            self._update_win.focus_force()
+            self._refresh_update_dialog()
+            return
+
+        win = ctk.CTkToplevel(self)
+        win.title(f"{APP_NAME} Software Updates")
+        win.geometry("640x540")
+        win.minsize(560, 460)
+        win.transient(self)
+        self._update_win = win
+
+        mode_var = ctk.StringVar(value=self._update_mode())
+        startup_var = ctk.BooleanVar(value=self._update_check_on_startup())
+        interval_var = ctk.StringVar(value=upd.UPDATE_INTERVAL_LABELS[self._update_interval()])
+        label_to_key = {upd.UPDATE_INTERVAL_LABELS[k]: k for k in upd.VALID_UPDATE_INTERVALS}
+
+        win.grid_columnconfigure(0, weight=1)
+        win.grid_rowconfigure(3, weight=1)
+
+        ctk.CTkLabel(
+            win,
+            text="Blue Pulse Software Updates",
+            font=ctk.CTkFont(size=18, weight="bold"),
+            anchor="w",
+        ).grid(row=0, column=0, padx=16, pady=(14, 6), sticky="ew")
+
+        policy = ctk.CTkFrame(win)
+        policy.grid(row=1, column=0, padx=16, pady=(0, 10), sticky="ew")
+        policy.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            policy,
+            text="Update Preference (automatic checking is opt-in):",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            anchor="w",
+        ).grid(row=0, column=0, padx=12, pady=(10, 4), sticky="ew")
+
+        def sync_schedule_widgets():
+            auto_on = mode_var.get() != upd.UPDATE_MODE_MANUAL
+            state = "normal" if auto_on else "disabled"
+            win.startup_chk.configure(state=state)
+            win.interval_menu.configure(state=state)
+
+        def on_pref_change(*_args):
+            sync_schedule_widgets()
+            key = label_to_key.get(interval_var.get(), upd.UPDATE_INTERVAL_24H)
+            self._save_update_prefs(mode_var.get(), startup_var.get(), key)
+
+        row_idx = 1
+        for mode_key in (upd.UPDATE_MODE_MANUAL, upd.UPDATE_MODE_AUTO_CHECK, upd.UPDATE_MODE_AUTO_INSTALL):
+            rb = ctk.CTkRadioButton(
+                policy,
+                text=upd.UPDATE_MODE_LABELS[mode_key],
+                variable=mode_var,
+                value=mode_key,
+                command=on_pref_change,
+            )
+            rb.grid(row=row_idx, column=0, padx=16, pady=3, sticky="w")
+            row_idx += 1
+
+        sched = ctk.CTkFrame(policy, fg_color="transparent")
+        sched.grid(row=row_idx, column=0, padx=(24, 12), pady=(6, 10), sticky="ew")
+        win.startup_chk = ctk.CTkCheckBox(
+            sched,
+            text="Check on startup",
+            variable=startup_var,
+            command=on_pref_change,
+            checkbox_width=18,
+            checkbox_height=18,
+        )
+        win.startup_chk.pack(side="left", padx=(0, 14))
+        ctk.CTkLabel(sched, text="Check interval:").pack(side="left", padx=(0, 6))
+        win.interval_menu = ctk.CTkOptionMenu(
+            sched,
+            variable=interval_var,
+            values=[upd.UPDATE_INTERVAL_LABELS[k] for k in upd.VALID_UPDATE_INTERVALS],
+            command=on_pref_change,
+            width=220,
+        )
+        win.interval_menu.pack(side="left", fill="x", expand=True)
+
+        status_box = ctk.CTkFrame(win, fg_color="transparent")
+        status_box.grid(row=2, column=0, padx=16, pady=(0, 6), sticky="ew")
+        win.status_lbl = ctk.CTkLabel(
+            status_box,
+            text="Click 'Check Now' to query GitHub Releases.",
+            font=ctk.CTkFont(size=13, weight="bold"),
+            anchor="w",
+            justify="left",
+            wraplength=590,
+        )
+        win.status_lbl.pack(fill="x")
+        win.progress_bar = ctk.CTkProgressBar(status_box)
+        win.progress_bar.set(0)
+        win.progress_bar.pack(fill="x", pady=(6, 0))
+
+        win.details_box = ctk.CTkTextbox(win, font=ctk.CTkFont(family="Consolas", size=12))
+        win.details_box.grid(row=3, column=0, padx=16, pady=(0, 10), sticky="nsew")
+
+        btns1 = ctk.CTkFrame(win, fg_color="transparent")
+        btns1.grid(row=4, column=0, padx=16, pady=(0, 6), sticky="ew")
+        win.check_btn = ctk.CTkButton(btns1, text="Check Now", command=lambda: self._start_update_check(interactive=True))
+        win.check_btn.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        win.install_btn = ctk.CTkButton(
+            btns1,
+            text="Download & Install",
+            fg_color="#EF6C00",
+            command=lambda: self._download_and_install_update(silent=False),
+            state="disabled",
+        )
+        win.install_btn.pack(side="left", fill="x", expand=True)
+
+        btns2 = ctk.CTkFrame(win, fg_color="transparent")
+        btns2.grid(row=5, column=0, padx=16, pady=(0, 14), sticky="ew")
+        ctk.CTkButton(
+            btns2,
+            text="View on GitHub ↗",
+            fg_color="gray35",
+            command=lambda: webbrowser.open(
+                self.last_update_result.remote_info.html_url
+                if self.last_update_result and self.last_update_result.remote_info
+                else upd.RELEASES_PAGE_URL
+            ),
+        ).pack(side="left", padx=(0, 6))
+        win.skip_btn = ctk.CTkButton(
+            btns2,
+            text="Skip This Build",
+            fg_color="gray35",
+            command=self._skip_current_update,
+            state="disabled",
+        )
+        win.skip_btn.pack(side="left")
+        ctk.CTkButton(btns2, text="Close", fg_color="gray30", command=win.destroy).pack(side="right")
+
+        sync_schedule_widgets()
+        self._refresh_update_dialog()
+
+    def _set_update_dialog_busy(self, busy: bool, message: str = "", frac: Optional[float] = None):
+        win = self._update_win
+        if win is None or not win.winfo_exists():
+            return
+        if message:
+            win.status_lbl.configure(text=message)
+        win.check_btn.configure(state="disabled" if busy else "normal")
+        if busy:
+            win.install_btn.configure(state="disabled")
+            win.skip_btn.configure(state="disabled")
+        if frac is None:
+            if busy:
+                win.progress_bar.configure(mode="indeterminate")
+                win.progress_bar.start()
+            else:
+                win.progress_bar.stop()
+                win.progress_bar.configure(mode="determinate")
+                win.progress_bar.set(0)
+        else:
+            win.progress_bar.stop()
+            win.progress_bar.configure(mode="determinate")
+            win.progress_bar.set(max(0.0, min(1.0, float(frac))))
+
+    def _refresh_update_dialog(self):
+        win = self._update_win
+        if win is None or not win.winfo_exists():
+            return
+        res = self.last_update_result
+        local = res.local_info if res else upd.load_local_build_info(APP_VERSION, FLAVOR)
+        edition = {"installed": "Windows Installed (Setup)", "portable": "Windows Portable"}.get(local.flavor, "Source")
+        lines = [
+            f"Current Edition:  {edition}",
+            f"Current Version:  v{local.version}",
+        ]
+        if res is None:
+            win.status_lbl.configure(text="No update check performed yet this session.")
+            win.install_btn.configure(state="disabled")
+            win.skip_btn.configure(state="disabled")
+            win.progress_bar.stop()
+            win.progress_bar.configure(mode="determinate")
+            win.progress_bar.set(0)
+            lines.append("")
+            lines.append("Automatic checking is opt-in. Choose a mode above or click 'Check Now' to query GitHub Releases.")
+        else:
+            win.status_lbl.configure(text=res.summary)
+            win.progress_bar.stop()
+            win.progress_bar.configure(mode="determinate")
+            win.progress_bar.set(0)
+            win.check_btn.configure(state="normal")
+            can_install = bool(res.update_available and res.remote_info is not None)
+            win.install_btn.configure(state="normal" if can_install else "disabled")
+            win.skip_btn.configure(state="normal" if can_install else "disabled")
+            if res.remote_info:
+                r = res.remote_info
+                mb = r.size_bytes / (1024 * 1024) if r.size_bytes > 0 else 0.0
+                lines.extend(
+                    [
+                        "",
+                        f"Latest Release:   {r.release_name} ({r.tag_name})",
+                        f"Asset Package:    {r.asset_name} ({mb:.1f} MB)",
+                        f"Updated (UTC):    {r.updated_at or 'N/A'}",
+                        f"SHA-256 Digest:   {r.sha256[:24] + '…' if r.sha256 else 'Not published'}",
+                    ]
+                )
+                if r.notes:
+                    lines.extend(["", "Release Notes:", r.notes])
+
+        win.details_box.configure(state="normal")
+        win.details_box.delete("1.0", "end")
+        win.details_box.insert("1.0", "\n".join(lines))
+        win.details_box.configure(state="disabled")
 
     def show_about(self):
         messagebox.showinfo(

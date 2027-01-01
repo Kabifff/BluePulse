@@ -79,3 +79,58 @@ object VersionCompare {
 
     fun isNewer(candidate: String, current: String): Boolean = compare(candidate, current) > 0
 }
+
+/** Update policy for the GitHub build. Automatic checking and installing are strictly opt-in. */
+enum class UpdateMode(
+    val prefValue: String,
+    val label: String,
+    val shortLabel: String
+) {
+    MANUAL("manual", "Manual only (check on demand)", "Manual"),
+    AUTO_CHECK("auto_check", "Opt-in: Check automatically (notify me)", "Auto check"),
+    AUTO_INSTALL("auto_install", "Opt-in: Check, download & install automatically", "Auto install");
+
+    companion object {
+        fun fromPref(raw: String?): UpdateMode =
+            entries.firstOrNull { it.prefValue.equals(raw?.trim(), ignoreCase = true) } ?: MANUAL
+    }
+}
+
+/** Periodic background check frequency when automatic checking is opted in. */
+enum class UpdateInterval(
+    val prefValue: String,
+    val label: String,
+    val shortLabel: String,
+    val intervalMs: Long
+) {
+    STARTUP_ONLY("startup_only", "Startup only (no periodic check)", "Startup", 0L),
+    EVERY_6_HOURS("6h", "Every 6 hours", "6h", 6L * 3_600_000L),
+    EVERY_12_HOURS("12h", "Every 12 hours", "12h", 12L * 3_600_000L),
+    EVERY_24_HOURS("24h", "Every 24 hours", "24h", 24L * 3_600_000L),
+    WEEKLY("weekly", "Once a week", "Weekly", 7L * 24L * 3_600_000L);
+
+    companion object {
+        fun fromPref(raw: String?): UpdateInterval =
+            entries.firstOrNull { it.prefValue.equals(raw?.trim(), ignoreCase = true) } ?: EVERY_24_HOURS
+    }
+}
+
+object UpdateSchedule {
+    fun shouldRunScheduledCheck(
+        mode: UpdateMode,
+        checkOnStartup: Boolean,
+        interval: UpdateInterval,
+        lastCheckMs: Long,
+        nowMs: Long,
+        isStartup: Boolean
+    ): Boolean {
+        if (mode == UpdateMode.MANUAL) return false
+        val period = interval.intervalMs
+        if (isStartup) {
+            if (checkOnStartup) return true
+            return period > 0L && (lastCheckMs <= 0L || (nowMs - lastCheckMs) >= period)
+        }
+        if (period <= 0L) return false
+        return lastCheckMs <= 0L || (nowMs - lastCheckMs) >= period
+    }
+}
