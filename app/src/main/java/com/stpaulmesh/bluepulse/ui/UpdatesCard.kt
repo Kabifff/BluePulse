@@ -11,13 +11,16 @@ package com.stpaulmesh.bluepulse.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -38,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,18 +75,26 @@ fun UpdatesCard(
                 style = MaterialTheme.typography.bodySmall
             )
 
-            UpdateMode.entries.forEach { option ->
-                val selected = option == mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onSelectMode(option) }
-                        .padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = selected, onClick = { onSelectMode(option) })
-                    Text(option.label, style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                UpdateMode.entries.forEach { option ->
+                    val selected = option == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .selectable(
+                                selected = selected,
+                                role = Role.RadioButton,
+                                onClick = { onSelectMode(option) }
+                            )
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Text(option.label, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
 
@@ -95,11 +107,18 @@ fun UpdatesCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { onCheckOnStartup(!checkOnStartup) },
-                    verticalAlignment = Alignment.CenterVertically
+                        .toggleable(
+                            value = checkOnStartup,
+                            role = Role.Checkbox,
+                            onValueChange = onCheckOnStartup
+                        )
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Checkbox(checked = checkOnStartup, onCheckedChange = onCheckOnStartup)
+                    Checkbox(checked = checkOnStartup, onCheckedChange = null)
                     Text("Check on startup", style = MaterialTheme.typography.bodyMedium)
                 }
                 Text(
@@ -108,7 +127,7 @@ fun UpdatesCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     UpdateInterval.entries.forEach { item ->
@@ -117,6 +136,7 @@ fun UpdatesCard(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 40.dp)
                                 .clip(shape)
                                 .background(
                                     if (sel) MaterialTheme.colorScheme.primaryContainer
@@ -127,7 +147,11 @@ fun UpdatesCard(
                                     color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                     shape = shape
                                 )
-                                .clickable { onSelectInterval(item) }
+                                .selectable(
+                                    selected = sel,
+                                    role = Role.RadioButton,
+                                    onClick = { onSelectInterval(item) }
+                                )
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
