@@ -75,12 +75,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Name the files with the version
+      - name: Name the files with the version and stable latest aliases
         env:
           V: ${{ needs.version.outputs.version }}
         run: |
           cd dist
           [ -f BluePulse-Portable.exe ] && mv BluePulse-Portable.exe "BluePulse-Portable-$V.exe"
+          [ -f "BluePulse-$V.apk" ] && cp "BluePulse-$V.apk" BluePulse.apk
+          [ -f "BluePulse-Setup-$V.exe" ] && cp "BluePulse-Setup-$V.exe" BluePulse-Setup.exe
+          [ -f "BluePulse-Portable-$V.exe" ] && cp "BluePulse-Portable-$V.exe" BluePulse-Portable.exe
           ls -la
           sha256sum -- * > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
@@ -91,3 +94,27 @@ jobs:
           generate_release_notes: true
           body_path: ${{ runner.temp }}/notes.md
           files: dist/*
+
+  sync-latest-aliases:
+    needs: version
+    if: github.event_name == 'workflow_dispatch' && needs.version.outputs.new == 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Sync stable latest-release asset names and SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "v$V" -R "${{ github.repository }}" -D dist
+          cd dist
+          rm -f SHA256SUMS.txt
+          [ -f "BluePulse-$V.apk" ] && cp "BluePulse-$V.apk" BluePulse.apk
+          [ -f "BluePulse-Setup-$V.exe" ] && cp "BluePulse-Setup-$V.exe" BluePulse-Setup.exe
+          [ -f "BluePulse-Portable-$V.exe" ] && cp "BluePulse-Portable-$V.exe" BluePulse-Portable.exe
+          sha256sum -- * > SHA256SUMS.txt
+          ls -la
+          cat SHA256SUMS.txt
+          gh release upload "v$V" -R "${{ github.repository }}" --clobber \
+            BluePulse.apk BluePulse-Setup.exe BluePulse-Portable.exe SHA256SUMS.txt
